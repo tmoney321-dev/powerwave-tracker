@@ -156,3 +156,22 @@ tr.r-recal, .crd.r-recal{box-shadow:inset 4px 0 0 #c62828}
 .me-site-note{margin-top:6px;font-size:12px;color:#5a6573}
 
 .export-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 12px}.export-bar a.sec{display:inline-flex;align-items:center;background:#e3e8ef;color:#1f3a5f;border-radius:10px;padding:9px 14px;min-height:40px;text-decoration:none}
+
+/* ---- HR job list ---- */
+.hr-grand{background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 1px 3px #0002;margin:8px 0}
+.hr-grand b{display:block;font-size:40px;line-height:1;color:#1f3a5f}
+.hr-grand span{font-size:13px;color:#5a6573}
+.hr-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.hr-jobs{display:flex;flex-direction:column;gap:8px;margin:8px 0}
+.hr-job{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;background:#fff;border:0;border-radius:12px;padding:16px;box-shadow:0 1px 3px #0002;cursor:pointer;min-height:64px}
+.hr-job:focus{outline:2px solid #1f3a5f;outline-offset:2px}
+.hr-job .hn{font-size:16px;font-weight:700;color:#1b1f24;line-height:1.25}
+.hr-job .ht{font-size:28px;font-weight:800;color:#1f3a5f;white-space:nowrap;line-height:1;text-align:right}
+.hr-job .hu{display:block;font-size:11px;font-weight:700;color:#5a6573;letter-spacing:.02em;margin-top:2px}
+.hr-people{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.hr-person{background:#fff;border-radius:12px;padding:12px 14px;box-shadow:0 1px 3px #0002}
+.hr-person b{display:block;font-size:16px}
+.hr-pnums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:8px}
+.hr-pnums span{font-size:13px;color:#5a6573}
+.hr-pnums b{display:inline;font-size:18px;color:#1b1f24;margin-right:4px}
+@media (min-width:600px){.hr-pnums{grid-template-columns:repeat(4,minmax(0,1fr))}}

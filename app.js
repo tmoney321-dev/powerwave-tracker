@@ -391,60 +391,74 @@ async function jobCost(j){
   <h4>Equipment</h4>${eqRows}
   <h4>People</h4>${pplRows}
   <p class="s">Rental dollars are invoiced amounts only (no estimates). Owned Powerwave units have no rental cost. Labor is hours only, totaled by job site (no weekly breakdown); no pay rates are stored. Unknown dates are shown as unknown, never guessed.</p>`}
-const HRF={job:'',person:'',from:'',to:''};
 async function hrView(){
  head('HR');if(!Auth.hasHr()){app.insertAdjacentHTML('beforeend','<p>Not available.</p>');return}
  if(!Auth.live){app.insertAdjacentHTML('beforeend','<p class="warn">Needs the live site (Supabase).</p>');return}
- const box=document.createElement('div');box.innerHTML='<p class="s">Loading…</p>';app.append(box);
+ const box=document.createElement('div');box.className='hrbox';box.innerHTML='<p class="s">Loading…</p>';app.append(box);
  let rows;try{rows=await Auth.hrList()}catch(e){box.innerHTML=`<p class="warn">Could not load HR hours: ${esc(e.message)}</p>`;return}
- const people=[...new Set([...PC_SEED.map(r=>r[0]),...rows.map(r=>r.person_name)])].sort();
- const jobs=[...new Set([...((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job).filter(j=>j&&j!=='Unassigned'),...rows.map(r=>r.job_name)])].sort();
- const today=new Date().toISOString().slice(0,10);let editId=null,showEdits=false;
- const opt=a=>a.map(x=>`<option value="${esc(x)}">`).join('');
+ const today=new Date().toISOString().slice(0,10);let jobName=null,showForm=false,showEdits=false,editId=null;
  const CAP=50;
- const draw=()=>{
-  const f=rows.filter(r=>(!HRF.job||r.job_name===HRF.job)&&(!HRF.person||r.person_name===HRF.person)&&(!HRF.from||r.work_date>=HRF.from)&&(!HRF.to||r.work_date<=HRF.to))
-   .slice().sort((a,b)=>String(b.work_date).localeCompare(String(a.work_date))||String(b.created_at||'').localeCompare(String(a.created_at||'')));
-  const shown=f.slice(0,CAP);
-  const editBlock=!f.length?'<p class="s">No entries match the current filters.</p>':`<p class="s">Showing the ${shown.length} newest matching entr${shown.length===1?'y':'ies'}${f.length>CAP?` of ${f.length}. Narrow the filters to find older ones.`:'.'}</p>
-   <div class="tw"><table><thead><tr><th>Date</th><th>Person</th><th>Job</th><th>Reg</th><th>OT</th><th>Travel</th><th>Notes</th><th></th></tr></thead><tbody>${shown.map(r=>`<tr data-id="${r.id}"><td data-l="Date">${esc(r.work_date)}</td><td data-l="Person">${esc(r.person_name)}</td><td data-l="Job">${esc(r.job_name)}</td><td data-l="Reg">${n2(r.regular_hours)}</td><td data-l="OT">${n2(r.overtime_hours)}</td><td data-l="Travel">${n2(r.travel_hours)}</td><td data-l="Notes">${esc(r.notes||'')}</td><td><span class="row"><button class="sec sm hr_e">Edit</button><button class="sec sm danger hr_d">Delete</button></span></td></tr>`).join('')}</tbody></table></div>`;
-  const g={};f.forEach(r=>{const j=g[r.job_name]||(g[r.job_name]={});const x=j[r.person_name]||(j[r.person_name]={reg:0,ot:0,tr:0,d:new Set()});x.reg+=+r.regular_hours;x.ot+=+r.overtime_hours;x.tr+=+r.travel_hours;x.d.add(r.work_date)});
-  const sumRows=[];let G={reg:0,ot:0,tr:0};const gd=new Set();
-  Object.keys(g).sort().forEach(j=>{const jt={reg:0,ot:0,tr:0};const jd=new Set();Object.keys(g[j]).sort().forEach(p=>{const x=g[j][p];sumRows.push({job:j,person:p,reg:x.reg,ot:x.ot,tr:x.tr,days:x.d.size});jt.reg+=x.reg;jt.ot+=x.ot;jt.tr+=x.tr;x.d.forEach(d=>jd.add(d))});
-   sumRows.push({job:j,person:'JOB TOTAL',reg:jt.reg,ot:jt.ot,tr:jt.tr,days:jd.size,tot:true});G.reg+=jt.reg;G.ot+=jt.ot;G.tr+=jt.tr;jd.forEach(d=>gd.add(j+'|'+d))});
-  const e=editId&&rows.find(r=>r.id===editId)||{};
-  box.innerHTML=`<datalist id="hr_p">${opt(people)}</datalist><datalist id="hr_j">${opt(jobs)}</datalist>
-  <h2>${editId?'Edit entry':'Add hours'}</h2><div class="bar">
+ const opt=a=>a.map(x=>`<option value="${esc(x)}">`).join('');
+ const peopleOf=()=>[...new Set([...PC_SEED.map(r=>r[0]),...rows.map(r=>r.person_name)])].sort();
+ const jobsOf=()=>[...new Set([...((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job).filter(j=>j&&j!=='Unassigned'),...rows.map(r=>r.job_name)])].sort();
+ const jobStats=()=>{const m={};rows.forEach(r=>{const j=m[r.job_name]||(m[r.job_name]={name:r.job_name,reg:0,ot:0,tr:0,last:'',days:new Set(),ppl:{}});
+  j.reg+=+r.regular_hours;j.ot+=+r.overtime_hours;j.tr+=+r.travel_hours;j.days.add(r.work_date);if(r.work_date>j.last)j.last=r.work_date;
+  const p=j.ppl[r.person_name]||(j.ppl[r.person_name]={reg:0,ot:0,tr:0,days:new Set()});p.reg+=+r.regular_hours;p.ot+=+r.overtime_hours;p.tr+=+r.travel_hours;p.days.add(r.work_date)});
+  return Object.values(m).map(j=>({...j,hrs:j.reg+j.ot+j.tr,days:j.days.size})).sort((a,b)=>String(b.last).localeCompare(String(a.last))||a.name.localeCompare(b.name))};
+ const formHtml=(preJob)=>{const e=editId&&rows.find(r=>r.id===editId)||{};
+  return `<datalist id="hr_p">${opt(peopleOf())}</datalist><datalist id="hr_j">${opt(jobsOf())}</datalist>
+   <h2>${editId?'Edit entry':'Add hours'}</h2><div class="bar">
    <label class="fl"><span>Person</span><input id="hr_person" list="hr_p" value="${esc(e.person_name||'')}" placeholder="Pick or type"></label>
-   <label class="fl"><span>Job</span><input id="hr_job" list="hr_j" value="${esc(e.job_name||'')}" placeholder="Pick or type"></label>
+   <label class="fl"><span>Job</span><input id="hr_job" list="hr_j" value="${esc(e.job_name||preJob||'')}" placeholder="Pick or type"></label>
    <label class="fl"><span>Date</span><input id="hr_date" type="date" value="${esc(e.work_date||today)}"></label>
    <label class="fl"><span>Regular hrs</span><input id="hr_reg" type="number" min="0" max="24" step="0.25" inputmode="decimal" value="${e.regular_hours??''}"></label>
    <label class="fl"><span>Overtime hrs</span><input id="hr_ot" type="number" min="0" max="24" step="0.25" inputmode="decimal" value="${e.overtime_hours??''}"></label>
    <label class="fl"><span>Travel hrs</span><input id="hr_tr" type="number" min="0" max="24" step="0.25" inputmode="decimal" value="${e.travel_hours??''}"></label>
    <label class="fl q"><span>Notes</span><input id="hr_notes" value="${esc(e.notes||'')}"></label>
-   <button id="hr_save">${editId?'Save changes':'Add entry'}</button>${editId?'<button class="sec" id="hr_cancel">Cancel</button>':''}</div>
-  <h2>Filters</h2><div class="bar"><label class="fl"><span>Job</span><select id="hf_job" data-plain><option value="">All jobs</option>${jobs.map(x=>`<option ${x===HRF.job?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
-   <label class="fl"><span>Person</span><select id="hf_person" data-plain><option value="">Everyone</option>${people.map(x=>`<option ${x===HRF.person?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
-   <label class="fl"><span>From</span><input id="hf_from" type="date" value="${HRF.from}"></label><label class="fl"><span>To</span><input id="hf_to" type="date" value="${HRF.to}"></label>
-   <button class="sec" id="hf_clear">Clear</button><button class="sec" id="hr_csv">Export summary CSV</button></div>
-  <div class="kpis"><div class="kpi"><b>${n2(G.reg)}</b><span>regular hours</span></div><div class="kpi"><b>${n2(G.ot)}</b><span>overtime hours</span></div><div class="kpi"><b>${n2(G.tr)}</b><span>travel hours</span></div><div class="kpi"><b>${gd.size}</b><span>job days on site</span></div></div>
-  <h2>Summary by job and person</h2>
-  <p class="s">Hours are totaled by job site. There is no weekly breakdown.</p>
-  ${sumRows.length?`<div class="tw"><table><thead><tr><th>Job</th><th>Person</th><th>Regular</th><th>Overtime</th><th>Travel</th><th>Days on site</th></tr></thead><tbody>${sumRows.map(r=>`<tr${r.tot?' style="font-weight:700;background:#f1f5fa"':''}><td data-l="Job">${esc(r.job)}</td><td data-l="Person">${esc(r.person)}</td><td data-l="Regular">${n2(r.reg)}</td><td data-l="Overtime">${n2(r.ot)}</td><td data-l="Travel">${n2(r.tr)}</td><td data-l="Days">${r.days}</td></tr>`).join('')}<tr style="font-weight:700"><td data-l="Job">ALL JOBS</td><td data-l="Person"></td><td data-l="Regular">${n2(G.reg)}</td><td data-l="Overtime">${n2(G.ot)}</td><td data-l="Travel">${n2(G.tr)}</td><td data-l="Days">${gd.size}</td></tr></tbody></table></div>`:'<p class="s">No hours match.</p>'}
-  <p><button type="button" class="sec sm" id="hr_edits">${showEdits?'Hide entries':'Edit entries'}</button></p>
-  ${showEdits?editBlock:''}`;
-  const v=id=>box.querySelector('#'+id);
+   <button type="button" id="hr_save">${editId?'Save changes':'Add entry'}</button><button type="button" class="sec" id="hr_cancel">Cancel</button></div>`};
+ const bindForm=()=>{const v=id=>box.querySelector('#'+id);
+  if(!v('hr_save'))return;
   v('hr_save').onclick=async()=>{const person=v('hr_person').value.trim(),job=v('hr_job').value.trim(),date=v('hr_date').value;const reg=+v('hr_reg').value||0,ot=+v('hr_ot').value||0,tr=+v('hr_tr').value||0;
    if(!person||!job||!date)return toast('Person, job and date are required');if([reg,ot,tr].some(x=>x<0||x>24))return toast('Hours must be 0 to 24');if(reg+ot+tr===0)return toast('Enter some hours');
-   try{await Auth.hrSave({id:editId||undefined,person_name:person,job_name:job,work_date:date,regular_hours:reg,overtime_hours:ot,travel_hours:tr,notes:v('hr_notes').value.trim()});rows=await Auth.hrList();editId=null;toast('Saved');draw()}catch(x){toast('Failed: '+x.message)}};
-  const c=v('hr_cancel');if(c)c.onclick=()=>{editId=null;draw()};
-  [['hf_job','job'],['hf_person','person'],['hf_from','from'],['hf_to','to']].forEach(([i,k])=>v(i).onchange=ev=>{HRF[k]=ev.target.value;draw()});
-  v('hf_clear').onclick=()=>{HRF.job=HRF.person=HRF.from=HRF.to='';draw()};
-  v('hr_csv').onclick=()=>downloadCsv('powerwave_hr_summary_'+today+'.csv',['Job','Person','Regular hours','Overtime hours','Travel hours','Days on site'],sumRows.map(r=>[r.job,r.person,n2(r.reg),n2(r.ot),n2(r.tr),r.days]));
-  v('hr_edits').onclick=()=>{showEdits=!showEdits;draw()};
-  box.querySelectorAll('tr[data-id]').forEach(tr=>{const id=tr.dataset.id;tr.querySelector('.hr_e').onclick=()=>{editId=id;draw();window.scrollTo(0,0)};
-   tr.querySelector('.hr_d').onclick=async()=>{if(!confirm('Delete this entry?'))return;try{await Auth.hrDel(id);rows=rows.filter(r=>r.id!==id);draw()}catch(x){toast('Failed: '+x.message)}}});
- };draw()}
+   try{await Auth.hrSave({id:editId||undefined,person_name:person,job_name:job,work_date:date,regular_hours:reg,overtime_hours:ot,travel_hours:tr,notes:v('hr_notes').value.trim()});
+    rows=await Auth.hrList();editId=null;showForm=false;if(jobName)jobName=job;toast('Saved');draw()}catch(x){toast('Failed: '+x.message)}};
+  v('hr_cancel').onclick=()=>{editId=null;showForm=false;draw()}};
+ const draw=()=>{
+  const list=jobStats();const grand=list.reduce((s,j)=>s+j.hrs,0);
+  if(jobName){
+   const j=list.find(x=>x.name===jobName);
+   if(!j){jobName=null;showEdits=false;draw();return}
+   const ppl=Object.keys(j.ppl).sort().map(n=>{const p=j.ppl[n];return {name:n,reg:p.reg,ot:p.ot,tr:p.tr,days:p.days.size,hrs:p.reg+p.ot+p.tr}});
+   const f=rows.filter(r=>r.job_name===jobName).slice().sort((a,b)=>String(b.work_date).localeCompare(String(a.work_date))||String(b.created_at||'').localeCompare(String(a.created_at||'')));
+   const shown=f.slice(0,CAP);
+   const editBlock=!f.length?'<p class="s">No entries for this job.</p>':`<p class="s">Showing the ${shown.length} newest entr${shown.length===1?'y':'ies'}${f.length>CAP?` of ${f.length}.`:'.'}</p>
+    <div class="tw"><table><thead><tr><th>Date</th><th>Person</th><th>Reg</th><th>OT</th><th>Travel</th><th>Notes</th><th></th></tr></thead><tbody>${shown.map(r=>`<tr data-id="${r.id}"><td data-l="Date">${esc(r.work_date)}</td><td data-l="Person">${esc(r.person_name)}</td><td data-l="Reg">${n2(r.regular_hours)}</td><td data-l="OT">${n2(r.overtime_hours)}</td><td data-l="Travel">${n2(r.travel_hours)}</td><td data-l="Notes">${esc(r.notes||'')}</td><td><span class="row"><button type="button" class="sec sm hr_e">Edit</button><button type="button" class="sec sm danger hr_d">Delete</button></span></td></tr>`).join('')}</tbody></table></div>`;
+   box.innerHTML=`<div class="hr-tools"><button type="button" class="sec" id="hr_back">Back to jobs</button>
+    <button type="button" class="sec sm" id="hr_add">Add hours</button>
+    <button type="button" class="sec sm" id="hr_edits">${showEdits?'Hide entries':'Edit entries'}</button>
+    <button type="button" class="sec sm" id="hr_csv">Export CSV</button></div>
+    ${showForm?formHtml(jobName):''}
+    <h2>${esc(j.name)}</h2>
+    <div class="kpis"><div class="kpi"><b>${n2(j.reg)}</b><span>regular</span></div><div class="kpi"><b>${n2(j.ot)}</b><span>overtime</span></div><div class="kpi"><b>${n2(j.tr)}</b><span>travel</span></div><div class="kpi"><b>${j.days}</b><span>days on site</span></div></div>
+    <div class="hr-people">${ppl.map(p=>`<div class="hr-person"><b>${esc(p.name)}</b><div class="hr-pnums"><span><b>${n2(p.reg)}</b> regular</span><span><b>${n2(p.ot)}</b> OT</span><span><b>${n2(p.tr)}</b> travel</span><span><b>${p.days}</b> days</span></div></div>`).join('')||'<p class="s">No people on this job.</p>'}</div>
+    ${showEdits?editBlock:''}`;
+   box.querySelector('#hr_back').onclick=()=>{jobName=null;showForm=false;showEdits=false;editId=null;draw();window.scrollTo(0,0)};
+   box.querySelector('#hr_add').onclick=()=>{showForm=true;editId=null;draw();const el=box.querySelector('#hr_person');if(el)el.focus()};
+   box.querySelector('#hr_edits').onclick=()=>{showEdits=!showEdits;draw()};
+   box.querySelector('#hr_csv').onclick=()=>downloadCsv('powerwave_hr_'+j.name.replace(/[^a-zA-Z0-9]+/g,'_')+'_'+today+'.csv',['Job','Person','Regular hours','Overtime hours','Travel hours','Days on site'],ppl.map(p=>[j.name,p.name,n2(p.reg),n2(p.ot),n2(p.tr),p.days]));
+   bindForm();
+   box.querySelectorAll('tr[data-id]').forEach(tr=>{const id=tr.dataset.id;tr.querySelector('.hr_e').onclick=()=>{editId=id;showForm=true;draw();window.scrollTo(0,0)};
+    tr.querySelector('.hr_d').onclick=async()=>{if(!confirm('Delete this entry?'))return;try{await Auth.hrDel(id);rows=rows.filter(r=>r.id!==id);draw()}catch(x){toast('Failed: '+x.message)}}});
+   return}
+  box.innerHTML=`<div class="hr-grand"><b>${n2(grand)}</b><span>total hours across ${list.length} job${list.length===1?'':'s'}</span></div>
+   <div class="hr-tools"><button type="button" class="sec sm" id="hr_add">Add hours</button></div>
+   ${showForm?formHtml(''):''}
+   ${list.length?`<div class="hr-jobs">${list.map(j=>`<button type="button" class="hr-job" data-job="${esc(j.name)}"><span class="hn">${esc(j.name)}</span><span class="ht">${n2(j.hrs)}<span class="hu">hours</span></span></button>`).join('')}</div>`:'<p class="s">No hours logged yet.</p>'}`;
+  const add=box.querySelector('#hr_add');if(add)add.onclick=()=>{showForm=true;editId=null;draw();const el=box.querySelector('#hr_person');if(el)el.focus()};
+  bindForm();
+  box.querySelectorAll('.hr-job').forEach(b=>b.onclick=()=>{jobName=b.dataset.job;showForm=false;showEdits=false;editId=null;draw();window.scrollTo(0,0)});
+ };
+ draw()}
 function fromHash(){const h=decodeURIComponent(location.hash.slice(1));let m;
  if((m=/^order=(.+)$/.exec(h))){if(isSoftware())return true;return openOrder(m[1]),true;}
  if((m=/^job=(.+)$/.exec(h))){const name=m[1];const jb=(D.job_board&&D.job_board.jobs||[]).find(j=>j.Job===name);if(jb){if(tab!=='jobs'){tab='jobs';render()}return openJob(jb),true}toast('Job not found');return true}
