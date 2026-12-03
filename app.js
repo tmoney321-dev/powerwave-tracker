@@ -390,7 +390,7 @@ async function jobCost(j){
   <div class="kpi"><b>${esc(range)}</b><span>job date range</span></div></div>
   <h4>Equipment</h4>${eqRows}
   <h4>People</h4>${pplRows}
-  <p class="s">Rental dollars are invoiced amounts only (no estimates). Owned Powerwave units have no rental cost. Labor is hours only; no pay rates are stored. Unknown dates are shown as unknown, never guessed.</p>`}
+  <p class="s">Rental dollars are invoiced amounts only (no estimates). Owned Powerwave units have no rental cost. Labor is hours only, totaled by job site (no weekly breakdown); no pay rates are stored. Unknown dates are shown as unknown, never guessed.</p>`}
 const HRF={job:'',person:'',from:'',to:''};
 async function hrView(){
  head('HR');if(!Auth.hasHr()){app.insertAdjacentHTML('beforeend','<p>Not available.</p>');return}
@@ -399,10 +399,15 @@ async function hrView(){
  let rows;try{rows=await Auth.hrList()}catch(e){box.innerHTML=`<p class="warn">Could not load HR hours: ${esc(e.message)}</p>`;return}
  const people=[...new Set([...PC_SEED.map(r=>r[0]),...rows.map(r=>r.person_name)])].sort();
  const jobs=[...new Set([...((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job).filter(j=>j&&j!=='Unassigned'),...rows.map(r=>r.job_name)])].sort();
- const today=new Date().toISOString().slice(0,10);let editId=null;
+ const today=new Date().toISOString().slice(0,10);let editId=null,showEdits=false;
  const opt=a=>a.map(x=>`<option value="${esc(x)}">`).join('');
+ const CAP=50;
  const draw=()=>{
-  const f=rows.filter(r=>(!HRF.job||r.job_name===HRF.job)&&(!HRF.person||r.person_name===HRF.person)&&(!HRF.from||r.work_date>=HRF.from)&&(!HRF.to||r.work_date<=HRF.to));
+  const f=rows.filter(r=>(!HRF.job||r.job_name===HRF.job)&&(!HRF.person||r.person_name===HRF.person)&&(!HRF.from||r.work_date>=HRF.from)&&(!HRF.to||r.work_date<=HRF.to))
+   .slice().sort((a,b)=>String(b.work_date).localeCompare(String(a.work_date))||String(b.created_at||'').localeCompare(String(a.created_at||'')));
+  const shown=f.slice(0,CAP);
+  const editBlock=!f.length?'<p class="s">No entries match the current filters.</p>':`<p class="s">Showing the ${shown.length} newest matching entr${shown.length===1?'y':'ies'}${f.length>CAP?` of ${f.length}. Narrow the filters to find older ones.`:'.'}</p>
+   <div class="tw"><table><thead><tr><th>Date</th><th>Person</th><th>Job</th><th>Reg</th><th>OT</th><th>Travel</th><th>Notes</th><th></th></tr></thead><tbody>${shown.map(r=>`<tr data-id="${r.id}"><td data-l="Date">${esc(r.work_date)}</td><td data-l="Person">${esc(r.person_name)}</td><td data-l="Job">${esc(r.job_name)}</td><td data-l="Reg">${n2(r.regular_hours)}</td><td data-l="OT">${n2(r.overtime_hours)}</td><td data-l="Travel">${n2(r.travel_hours)}</td><td data-l="Notes">${esc(r.notes||'')}</td><td><span class="row"><button class="sec sm hr_e">Edit</button><button class="sec sm danger hr_d">Delete</button></span></td></tr>`).join('')}</tbody></table></div>`;
   const g={};f.forEach(r=>{const j=g[r.job_name]||(g[r.job_name]={});const x=j[r.person_name]||(j[r.person_name]={reg:0,ot:0,tr:0,d:new Set()});x.reg+=+r.regular_hours;x.ot+=+r.overtime_hours;x.tr+=+r.travel_hours;x.d.add(r.work_date)});
   const sumRows=[];let G={reg:0,ot:0,tr:0};const gd=new Set();
   Object.keys(g).sort().forEach(j=>{const jt={reg:0,ot:0,tr:0};const jd=new Set();Object.keys(g[j]).sort().forEach(p=>{const x=g[j][p];sumRows.push({job:j,person:p,reg:x.reg,ot:x.ot,tr:x.tr,days:x.d.size});jt.reg+=x.reg;jt.ot+=x.ot;jt.tr+=x.tr;x.d.forEach(d=>jd.add(d))});
@@ -423,8 +428,11 @@ async function hrView(){
    <label class="fl"><span>From</span><input id="hf_from" type="date" value="${HRF.from}"></label><label class="fl"><span>To</span><input id="hf_to" type="date" value="${HRF.to}"></label>
    <button class="sec" id="hf_clear">Clear</button><button class="sec" id="hr_csv">Export summary CSV</button></div>
   <div class="kpis"><div class="kpi"><b>${n2(G.reg)}</b><span>regular hours</span></div><div class="kpi"><b>${n2(G.ot)}</b><span>overtime hours</span></div><div class="kpi"><b>${n2(G.tr)}</b><span>travel hours</span></div><div class="kpi"><b>${gd.size}</b><span>job days on site</span></div></div>
-  <h2>Summary by job and person</h2>${sumRows.length?`<div class="tw"><table><thead><tr><th>Job</th><th>Person</th><th>Regular</th><th>Overtime</th><th>Travel</th><th>Days on site</th></tr></thead><tbody>${sumRows.map(r=>`<tr${r.tot?' style="font-weight:700;background:#f1f5fa"':''}><td data-l="Job">${esc(r.job)}</td><td data-l="Person">${esc(r.person)}</td><td data-l="Regular">${n2(r.reg)}</td><td data-l="Overtime">${n2(r.ot)}</td><td data-l="Travel">${n2(r.tr)}</td><td data-l="Days">${r.days}</td></tr>`).join('')}<tr style="font-weight:700"><td data-l="Job">ALL JOBS</td><td data-l="Person"></td><td data-l="Regular">${n2(G.reg)}</td><td data-l="Overtime">${n2(G.ot)}</td><td data-l="Travel">${n2(G.tr)}</td><td data-l="Days">${gd.size}</td></tr></tbody></table></div>`:'<p class="s">No hours match.</p>'}
-  <h2>Entries (${f.length})</h2>${f.length?`<div class="tw"><table><thead><tr><th>Date</th><th>Person</th><th>Job</th><th>Reg</th><th>OT</th><th>Travel</th><th>Notes</th><th></th></tr></thead><tbody>${f.map(r=>`<tr data-id="${r.id}"><td data-l="Date">${esc(r.work_date)}</td><td data-l="Person">${esc(r.person_name)}</td><td data-l="Job">${esc(r.job_name)}</td><td data-l="Reg">${n2(r.regular_hours)}</td><td data-l="OT">${n2(r.overtime_hours)}</td><td data-l="Travel">${n2(r.travel_hours)}</td><td data-l="Notes">${esc(r.notes||'')}</td><td><span class="row"><button class="sec sm hr_e">Edit</button><button class="sec sm danger hr_d">Delete</button></span></td></tr>`).join('')}</tbody></table></div>`:'<p class="s">No entries yet.</p>'}`;
+  <h2>Summary by job and person</h2>
+  <p class="s">Hours are totaled by job site. There is no weekly breakdown.</p>
+  ${sumRows.length?`<div class="tw"><table><thead><tr><th>Job</th><th>Person</th><th>Regular</th><th>Overtime</th><th>Travel</th><th>Days on site</th></tr></thead><tbody>${sumRows.map(r=>`<tr${r.tot?' style="font-weight:700;background:#f1f5fa"':''}><td data-l="Job">${esc(r.job)}</td><td data-l="Person">${esc(r.person)}</td><td data-l="Regular">${n2(r.reg)}</td><td data-l="Overtime">${n2(r.ot)}</td><td data-l="Travel">${n2(r.tr)}</td><td data-l="Days">${r.days}</td></tr>`).join('')}<tr style="font-weight:700"><td data-l="Job">ALL JOBS</td><td data-l="Person"></td><td data-l="Regular">${n2(G.reg)}</td><td data-l="Overtime">${n2(G.ot)}</td><td data-l="Travel">${n2(G.tr)}</td><td data-l="Days">${gd.size}</td></tr></tbody></table></div>`:'<p class="s">No hours match.</p>'}
+  <p><button type="button" class="sec sm" id="hr_edits">${showEdits?'Hide entries':'Edit entries'}</button></p>
+  ${showEdits?editBlock:''}`;
   const v=id=>box.querySelector('#'+id);
   v('hr_save').onclick=async()=>{const person=v('hr_person').value.trim(),job=v('hr_job').value.trim(),date=v('hr_date').value;const reg=+v('hr_reg').value||0,ot=+v('hr_ot').value||0,tr=+v('hr_tr').value||0;
    if(!person||!job||!date)return toast('Person, job and date are required');if([reg,ot,tr].some(x=>x<0||x>24))return toast('Hours must be 0 to 24');if(reg+ot+tr===0)return toast('Enter some hours');
@@ -433,6 +441,7 @@ async function hrView(){
   [['hf_job','job'],['hf_person','person'],['hf_from','from'],['hf_to','to']].forEach(([i,k])=>v(i).onchange=ev=>{HRF[k]=ev.target.value;draw()});
   v('hf_clear').onclick=()=>{HRF.job=HRF.person=HRF.from=HRF.to='';draw()};
   v('hr_csv').onclick=()=>downloadCsv('powerwave_hr_summary_'+today+'.csv',['Job','Person','Regular hours','Overtime hours','Travel hours','Days on site'],sumRows.map(r=>[r.job,r.person,n2(r.reg),n2(r.ot),n2(r.tr),r.days]));
+  v('hr_edits').onclick=()=>{showEdits=!showEdits;draw()};
   box.querySelectorAll('tr[data-id]').forEach(tr=>{const id=tr.dataset.id;tr.querySelector('.hr_e').onclick=()=>{editId=id;draw();window.scrollTo(0,0)};
    tr.querySelector('.hr_d').onclick=async()=>{if(!confirm('Delete this entry?'))return;try{await Auth.hrDel(id);rows=rows.filter(r=>r.id!==id);draw()}catch(x){toast('Failed: '+x.message)}}});
  };draw()}
