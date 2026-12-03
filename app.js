@@ -325,25 +325,72 @@ function openJob(j){
  const pw=j['Powerwave equipment']||[];
  const pwHtml=pw.length?`<h3>Powerwave-owned equipment on this job</h3>${pw.map(e=>`<div class="line"><div class="lt"><b>${esc(descOf(e)||e.Model||'')}</b> ${pill(statusLabel(e),statusTone(e))}</div>
   <div class="lm">${[idLine(e),e.Holder&&who(e.Holder)].filter(Boolean).join(' · ')}</div></div>`).join('')}`:'';
- const html=`${kv(hdr)}
-  ${Auth.isAdmin?'<div id="jobcost"><p class="s">Loading job cost…</p></div>':''}<h3>Orders (${orders.length})</h3>${ordHtml}${pwHtml}`;
+ const html=`${Auth.isAdmin?'<div id="jobcost"><p class="s">Loading job cost…</p></div>':''}${kv(hdr)}
+  <h3>Orders (${orders.length})</h3>${ordHtml}${pwHtml}`;
  openPanel(name==='Unassigned'?'Unassigned orders':('Job · '+name),html,'job='+encodeURIComponent(name));
- if(Auth.isAdmin&&name!=='Unassigned')jobCost(name);else if(Auth.isAdmin){const jc=document.getElementById('jobcost');if(jc)jc.remove()}
+ if(Auth.isAdmin)jobCost(j);
 }
 
 const n2=v=>(Math.round((+v||0)*100)/100).toString();
-async function jobCost(name){
+function todayYmd(){const n=new Date();return new Date(n.getFullYear(),n.getMonth(),n.getDate())}
+function daysBetween(a,b){if(!a||!b)return null;return Math.round((b-a)/86400000)}
+function billedDays(ship,ret,histDays){if(histDays!=null&&histDays!=='')return +histDays;const a=pd(ship),b=pd(ret);if(!a||!b)return null;return daysBetween(a,b)}
+function daysSoFar(ship){const a=pd(ship);if(!a)return null;return Math.max(1,daysBetween(a,todayYmd())+1)}
+function matchSpend(lines,it,order){
+ const pool=(lines||[]).filter(x=>!order||x.Order===order);
+ const b=(it.Barcode||it.Asset||'').trim(),s=(it.Serial||'').trim(),m=(it.Model||'').trim();
+ let hits=b?pool.filter(x=>x.Barcode===b):[];
+ if(!hits.length&&s)hits=pool.filter(x=>x.Serial===s);
+ if(!hits.length&&m&&order)hits=pool.filter(x=>x.Model===m);
+ return hits.length?hits[0]:null}
+async function jobCost(j){
  const box=document.getElementById('jobcost');if(!box||!Auth.isAdmin)return;
+ const name=j&&j.Job||'';
  let S=null,H=[];try{[S,H]=await Promise.all([Auth.adminSpend(),Auth.hrList()])}catch(e){box.innerHTML=`<p class="warn">Could not load job cost: ${esc(e.message)}</p>`;return}
+ const lines=((S&&S.job_items)||[]).filter(x=>x.Job===name);
  const ords=((S&&S.orders)||[]).filter(o=>o.Job===name).sort((a,b)=>String(b.Date).localeCompare(String(a.Date)));
  const tot=ords.reduce((s,o)=>s+(+o.Spend||0),0);
- const hs=H.filter(r=>r.job_name===name);const per={};hs.forEach(r=>{const x=per[r.person_name]||(per[r.person_name]={reg:0,ot:0,tr:0,d:new Set()});x.reg+=+r.regular_hours;x.ot+=+r.overtime_hours;x.tr+=+r.travel_hours;x.d.add(r.work_date)});
- const days=new Set(hs.map(r=>r.work_date)).size;const T=Object.values(per).reduce((t,x)=>({reg:t.reg+x.reg,ot:t.ot+x.ot,tr:t.tr+x.tr}),{reg:0,ot:0,tr:0});
- box.innerHTML=`<h3>Job cost (admin only)</h3><div class="kpis"><div class="kpi"><b>${usd2(tot)}</b><span>rental equipment spend (${ords.length} orders)</span></div>
-  <div class="kpi"><b>${n2(T.reg+T.ot+T.tr)}</b><span>man hours (${n2(T.reg)} reg, ${n2(T.ot)} OT, ${n2(T.tr)} travel)</span></div><div class="kpi"><b>${days}</b><span>days on site</span></div></div>
-  <h4>Rental equipment by order</h4>${ords.length?ords.map(o=>`<div class="line"><div class="lt">${oLink(o.Order)} <span class="s">${esc(o.Date||'')}</span> <b>${usd2(o.Spend)}</b></div><div class="lm">${esc(o.Items||'')}</div></div>`).join(''):'<p class="s">No rental spend tied to this job.</p>'}
-  <h4>Man hours by person</h4>${Object.keys(per).length?`<div class="tw"><table><thead><tr><th>Person</th><th>Regular</th><th>OT</th><th>Travel</th><th>Days</th></tr></thead><tbody>${Object.keys(per).sort().map(k=>{const x=per[k];return `<tr><td data-l="Person">${esc(k)}</td><td data-l="Regular">${n2(x.reg)}</td><td data-l="OT">${n2(x.ot)}</td><td data-l="Travel">${n2(x.tr)}</td><td data-l="Days">${x.d.size}</td></tr>`}).join('')}</tbody></table></div>`:'<p class="s">No hours logged yet (HR tab).</p>'}
-  <p class="s">Labor is hours only. No pay rates are stored.</p>`}
+ const eq=[];
+ (j.Orders||[]).forEach(o=>{const order=o.Order||'';(o.Items||[]).forEach(it=>{
+  const rec=matchSpend(lines,it,order);const ship=it['Ship date']||(rec&&rec['Ship date'])||'';const ret=it['Return date']||(rec&&rec['Return date'])||'';
+  const on=String(it.Status||'')==='ON RENT'||(!ret&&String(it.Status||'').toUpperCase().includes('ON RENT'));
+  eq.push({kind:'rental',asset:it.Barcode||'',model:it.Model||'',serial:it.Serial||'',order,ship,ret,on,status:it.Status||'',histDays:rec&&rec.Days,spend:rec?rec.Spend:undefined})})});
+ const seen=new Set(eq.map(r=>r.order+'|'+(r.asset||r.serial||r.model)));
+ lines.forEach(rec=>{const k=rec.Order+'|'+(rec.Barcode||rec.Serial||rec.Model);if(seen.has(k))return;seen.add(k);
+  eq.push({kind:'rental',asset:rec.Barcode||'',model:rec.Model||'',serial:rec.Serial||'',order:rec.Order||'',ship:rec['Ship date']||'',ret:rec['Return date']||'',on:!rec['Return date'],status:rec['Return date']?'Returned':'',histDays:rec.Days,spend:rec.Spend})});
+ (j['Powerwave equipment']||[]).forEach(e=>{
+  eq.push({kind:'owned',asset:e.Unit||'',model:e.Model||e.Description||'',serial:e.Serial||'',order:'',ship:'',ret:'',on:false,status:e.Status||'',holder:e.Holder||'',spend:null,owned:true})});
+ eq.sort((a,b)=>String(a.ship||'~').localeCompare(String(b.ship||'~'))||String(a.model).localeCompare(String(b.model)));
+ const notInv=eq.filter(r=>r.kind==='rental'&&(r.spend==null||r.spend===undefined)).length;
+ const hs=H.filter(r=>r.job_name===name);const per={};
+ hs.forEach(r=>{const x=per[r.person_name]||(per[r.person_name]={reg:0,ot:0,tr:0,d:new Set()});x.reg+=+r.regular_hours;x.ot+=+r.overtime_hours;x.tr+=+r.travel_hours;x.d.add(r.work_date)});
+ const ppl=Object.keys(per).sort().map(k=>{const x=per[k],dates=[...x.d].sort();return {name:k,first:dates[0]||'',last:dates[dates.length-1]||'',days:x.d.size,reg:x.reg,ot:x.ot,tr:x.tr}});
+ const T=ppl.reduce((t,x)=>({reg:t.reg+x.reg,ot:t.ot+x.ot,tr:t.tr+x.tr}),{reg:0,ot:0,tr:0});
+ const starts=[j.From, ...eq.map(r=>r.ship), ...ppl.map(p=>p.first)].map(pd).filter(Boolean);
+ const ends=[j.To, ...eq.filter(r=>!r.on&&r.ret).map(r=>r.ret), ...ppl.map(p=>p.last)].map(pd).filter(Boolean);
+ const still=eq.some(r=>r.on);
+ const range=(!starts.length&&!ends.length)?'unknown':(fD(starts.sort((a,b)=>a-b)[0]||'')+' to '+(still?'still on job':fD((ends.sort((a,b)=>a-b).pop())||'')||'unknown'));
+ const offCell=r=>{if(r.owned)return 'owned unit'+(r.holder?' ('+esc(r.holder)+')':'')+'; dates unknown';
+  if(r.on){const n=daysSoFar(r.ship);return n==null?'still on job, start date unknown':`still on job (${n} days so far)`}
+  return r.ret?esc(fD(r.ret)):'unknown'};
+ const daysCell=r=>{if(r.owned)return 'unknown';if(r.on){const n=daysSoFar(r.ship);return n==null?'unknown':String(n)}const n=billedDays(r.ship,r.ret,r.histDays);return n==null?'unknown':String(n)};
+ const dolCell=r=>{if(r.owned)return 'no rental cost';if(r.spend==null||r.spend===undefined)return 'not invoiced yet';return usd2(r.spend)};
+ const eqRows=eq.length?`<div class="tw"><table><thead><tr><th>Asset</th><th>Model</th><th>Serial</th><th>Order</th><th>On rent</th><th>Off rent / return</th><th>Days on job</th><th>Dollars</th></tr></thead><tbody>${eq.map(r=>`<tr>
+  <td data-l="Asset">${esc(r.asset||'')}</td><td data-l="Model">${esc(r.model||'')}</td><td data-l="Serial">${esc(r.serial||'')}</td>
+  <td data-l="Order">${r.order?oLink(r.order):''}</td><td data-l="On rent">${r.ship?esc(fD(r.ship)):'unknown'}</td>
+  <td data-l="Off rent">${offCell(r)}</td><td data-l="Days">${daysCell(r)}</td><td data-l="Dollars">${dolCell(r)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="s">No equipment tied to this job.</p>';
+ const pplRows=ppl.length?`<div class="tw"><table><thead><tr><th>Person</th><th>First day</th><th>Last day</th><th>Days on site</th><th>Regular</th><th>Overtime</th><th>Travel</th></tr></thead><tbody>${ppl.map(p=>`<tr>
+  <td data-l="Person">${esc(p.name)}</td><td data-l="First day">${esc(fD(p.first))}</td><td data-l="Last day">${esc(fD(p.last))}</td>
+  <td data-l="Days">${p.days}</td><td data-l="Regular">${n2(p.reg)}</td><td data-l="Overtime">${n2(p.ot)}</td><td data-l="Travel">${n2(p.tr)}</td></tr>`).join('')}
+  <tr style="font-weight:700"><td data-l="Person">TOTAL</td><td></td><td></td><td></td><td data-l="Regular">${n2(T.reg)}</td><td data-l="Overtime">${n2(T.ot)}</td><td data-l="Travel">${n2(T.tr)}</td></tr></tbody></table></div>`:'<p class="s">No hours logged yet (HR tab).</p>';
+ box.innerHTML=`<h3>Job cost (admin only)</h3><div class="kpis">
+  <div class="kpi"><b>${usd2(tot)}</b><span>rental spend invoiced (${ords.length} orders${notInv?`, ${notInv} items not invoiced yet`:''})</span></div>
+  <div class="kpi"><b>${n2(T.reg+T.ot+T.tr)}</b><span>man hours (${n2(T.reg)} reg, ${n2(T.ot)} OT, ${n2(T.tr)} travel)</span></div>
+  <div class="kpi"><b>${ppl.length}</b><span>people on site</span></div>
+  <div class="kpi"><b>${esc(range)}</b><span>job date range</span></div></div>
+  <h4>Equipment</h4>${eqRows}
+  <h4>People</h4>${pplRows}
+  <p class="s">Rental dollars are invoiced amounts only (no estimates). Owned Powerwave units have no rental cost. Labor is hours only; no pay rates are stored. Unknown dates are shown as unknown, never guessed.</p>`}
 const HRF={job:'',person:'',from:'',to:''};
 async function hrView(){
  head('HR');if(!Auth.hasHr()){app.insertAdjacentHTML('beforeend','<p>Not available.</p>');return}
@@ -706,6 +753,7 @@ const V={
     (cov.job_meta&&cov.job_meta.desktop_status==='offline'?' <span class="pill amber">Desktop offline</span>':'');
    box.append(covEl);
    box.append(listView('spend_jobs',jobs,{title:'Spend by job',what:'job',sort:'Spend',dir:-1,
+    open:r=>{const jb=(D.job_board&&D.job_board.jobs||[]).find(x=>x.Job===r.Job);openJob(jb||{Job:r.Job,Orders:[],'Powerwave equipment':[]})},
     cols:[{k:'Job',html:r=>r.Job==='Unassigned'?`<span class="pill amber">Unassigned</span>`:`<b>${esc(r.Job)}</b>`},
      {k:'Rentals'},{k:'Rental days',label:'Days'},{k:'Spend',v:r=>r.Spend,html:r=>`<b>${usd2(r.Spend)}</b>`},
      {k:'Items rented',label:'Items'},{k:'Ordered by summary',label:'Who ordered'}],
