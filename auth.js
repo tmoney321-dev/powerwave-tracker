@@ -4,7 +4,7 @@
 const Auth=(()=>{
  const C=window.PW_CONFIG||{};const live=!!(C.SUPABASE_URL&&C.SUPABASE_ANON_KEY);
  const sb=live?window.supabase.createClient(C.SUPABASE_URL,C.SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'pws-auth'}}):null;
- let role=null,email=null,name=null;
+ let role=null,email=null,name=null,canHr=false;
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const lg=()=>document.getElementById('login');
  function loginHTML(msg){return `<div class="lbox"><h2>Powerwave Services Tracker</h2><p class="s">Company data - sign in to continue.</p>
@@ -44,7 +44,7 @@ const Auth=(()=>{
   let user=session.user;
   try{const r=await sb.auth.getUser();if(r.data&&r.data.user)user=r.data.user}catch(e){}
   if(needsNewPassword(user))return new Promise(res=>showSetPassword(res));
-  const {data:p}=await sb.from('profiles').select('role,name').eq('id',session.user.id).maybeSingle();role=p?p.role:'pending';name=p&&p.name;
+  const {data:p}=await sb.from('profiles').select('role,name,can_hr').eq('id',session.user.id).maybeSingle();role=p?p.role:'pending';name=p&&p.name;canHr=!!(p&&p.can_hr);
   if(role!=='admin'&&role!=='user'&&role!=='software_access'){lg().hidden=false;lg().innerHTML=`<div class="lbox"><h2>Waiting for approval</h2><p>Signed in as <b>${esc(email)}</b>. An admin must approve your account before you can see any data.</p><div class="row"><button id="lchk">Check again</button><button class="sec" id="lout">Sign out</button></div></div>`;
    return new Promise(res=>{lg().querySelector('#lchk').onclick=()=>start().then(res);lg().querySelector('#lout').onclick=signOut})}
   const {data,error}=await sb.rpc('site_data_current');
@@ -84,5 +84,12 @@ const Auth=(()=>{
   if(status!=='confirmed'&&status!=='not_mine')throw new Error('Invalid confirmation');
   const {error}=await sb.from('equipment_confirmations').insert({unit,serial:serial||'',tech_name,status});
   if(error)throw error}
- return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
+ /* HR hours (table public.hr_hours; RLS: public.my_hr() = admin or profiles.can_hr). Never part of site_data. */
+ const hasHr=()=>role==='admin'||(canHr&&(role==='user'||role==='software_access'));
+ async function hrList(){if(!sb||!hasHr())return [];const out=[];for(let off=0;;off+=1000){const {data,error}=await sb.from('hr_hours').select('*').order('work_date',{ascending:false}).range(off,off+999);if(error)throw error;out.push(...data);if(data.length<1000)break}return out}
+ async function hrSave(row){if(!sb)throw new Error('Open the live site while signed in.');const {id,...r}=row;const q=id?sb.from('hr_hours').update(r).eq('id',id):sb.from('hr_hours').insert(r);const {error}=await q;if(error)throw error}
+ async function hrDel(id){const {error}=await sb.from('hr_hours').delete().eq('id',id);if(error)throw error}
+ async function hrProfiles(){if(role!=='admin')return {};const {data,error}=await sb.from('profiles').select('id,can_hr');if(error)throw error;const m={};(data||[]).forEach(p=>m[p.id]=!!p.can_hr);return m}
+ async function setHrAccess(id,v){const {error}=await sb.from('profiles').update({can_hr:!!v}).eq('id',id);if(error)throw error}
+ return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
 })();
