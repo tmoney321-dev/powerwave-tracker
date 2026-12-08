@@ -121,7 +121,7 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
  function sheetBox(el){let prev=null,prevFile=null;
   const draw=()=>{el.innerHTML=`<p class="s">${sheet?`Current: <b>${esc(sheet.file_name)}</b>, ${sheet.row_count} tasks, uploaded by ${esc(sheet.uploaded_by_name)} on ${esc(dCT(sheet.uploaded_at))}. A new upload replaces it; saved quotes keep their hours.`:'No master sheet yet. Quotes work with hours entered by hand.'}</p>
     <div class="dropz es_dz" tabindex="0" role="button"><b>Drop the master hours sheet</b><span>xlsx or csv: a Task column and an Hours column (optional OT, Travel, Setup/Report, Unit, Keywords, Category). Rate or dollar columns are ignored.</span><input type="file" accept=".xlsx,.xls,.csv" hidden></div>
-    ${prev?`<div class="icard"><div class="ihead"><b>${esc(prevFile.name)}</b><span class="pill">${prev.rows.length} tasks</span></div>
+    ${prev?`<div class="icard"><div class="ihead"><b>${esc(prevFile.name)}</b><span class="pill green">${prev.rows.length} tasks</span></div>
       ${prev.dropped.length?`<p class="s ok">Ignored and never saved: ${esc(prev.dropped.join(', '))}</p>`:''}${prev.notes.length?`<p class="s">${prev.notes.map(esc).join('<br>')}</p>`:''}
       ${stdTable(prev.rows)}<div class="row ibtns"><button type="button" id="es_sheet_save">Save and replace the master sheet</button><button type="button" class="sec" id="es_sheet_cancel">Cancel</button></div></div>`:''}
     ${sheet&&std.length&&!prev?`<details class="fold"><summary>Standard hours (${std.length})</summary>${stdTable(std)}</details>`:''}`;

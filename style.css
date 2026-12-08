@@ -192,3 +192,4 @@ tr.r-recal, .crd.r-recal{box-shadow:inset 4px 0 0 #c62828}
 .estbox .dropz{margin:.5rem 0}
 .eqt input{width:100%;min-width:4.5rem;box-sizing:border-box}.eqt .e_task{min-width:14rem}
 .eqt tr.flagged td{background:#fffaf0}.eqt tfoot td{border-top:2px solid #8aa0bd}
+@media (max-width:900px){.eqt td[data-l=Task],.eqt td[data-l=Match]{display:block}.eqt td[data-l=Task]::before,.eqt td[data-l=Match]::before{display:block;margin-bottom:2px}}
