@@ -478,7 +478,7 @@ function fromHash(){const h=decodeURIComponent(location.hash.slice(1));let m;
 
 /* ---------- tabs ---------- */
 const TABS=[['myeq','My Equipment'],['rentals','Live Rentals'],['equipment','Equipment'],['tech','Tech Assignments'],['certsneeded','Certs Needed'],
- ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['spend','Rental Spend'],['estimates','Estimates'],['hr','HR'],['admin','Admin'],['account','Account']];
+ ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['spend','Rental Spend'],['expiredcals','Expired Cal Sheets'],['estimates','Estimates'],['hr','HR'],['admin','Admin'],['account','Account']];
 const techOnly=()=>!!(Auth.live&&Auth.role==='user'&&!Auth.isAdmin);
 const myTechName=()=>{const em=String(Auth.email||'').trim().toLowerCase();return (D&&D.tech_emails&&D.tech_emails[em])||null};
 let tab=(location.hash||'#myeq').slice(1);if(/=/.test(tab))tab='myeq';if(tab==='users')tab='admin';if(tab==='rentals'&&!(location.hash||'').slice(1))tab='myeq';
@@ -487,11 +487,12 @@ function nav(){const tabs=TABS.filter(([k])=>{
   if(k==='hr')return Auth.hasHr();
   if(techOnly())return k==='myeq'||k==='jobs';
   if(isSoftware())return k==='myeq'||k==='equipment'||k==='tech'||k==='certsneeded'||k==='jobs'||k==='search';
-  if(k==='admin'||k==='spend'||k==='estimates')return !!Auth.isAdmin;
+  if(k==='admin'||k==='spend'||k==='estimates'||k==='expiredcals')return !!Auth.isAdmin;
   return true});
  if(tab==='duesoon')tab='myeq';
  if(tab==='hr'&&!Auth.hasHr())tab='myeq';
  if(tab==='estimates'&&!Auth.isAdmin)tab='myeq';
+ if(tab==='expiredcals'&&!Auth.isAdmin)tab='myeq';
  if(techOnly()&&tab!=='myeq'&&tab!=='account'&&tab!=='jobs'&&tab!=='hr')tab='myeq';
  if(isSoftware()&&!(['myeq','equipment','tech','certsneeded','jobs','search','account','hr'].includes(tab)))tab='myeq';
  document.body.classList.toggle('tech-only',techOnly());
@@ -526,6 +527,22 @@ const groupOrders=(title,L)=>{const nos=[...new Set(L.map(r=>r.Order))].map(n=>O
  openPanel(title,`<p class="s">${nos.length} orders · tap one for detail</p>${nos.map(x=>`<div class="line"><div class="lt">${oLink(x.no)} <span class="s">${fD(x.date)}</span> <b style="float:right">${usd(x.total)}</b></div><div class="lm">${esc(x.who)} · ${esc(x.where)}</div></div>`).join('')}`)};
 
 const V={
+ expiredcals(){head('Expired Cal Sheets');if(!Auth.isAdmin){app.insertAdjacentHTML('beforeend','<p class="warn">Admins only.</p>');return}
+  const box=document.createElement('div');box.innerHTML='<p class="s">Loading expired cal sheets…</p>';app.append(box);
+  (async()=>{
+   let S=null;try{S=await Auth.adminSpend()}catch(e){box.innerHTML=`<p class="warn">Could not load: ${esc(e.message)}</p>`;return}
+   const X=S&&S.expired_cal_sheets;
+   if(!X){box.innerHTML='<p class="warn">No expired cal sheet list published yet.</p>';return}
+   const rows=X.rows||[];
+   box.innerHTML=`<p class="s">${rows.length} expired PowerWave cal sheet${rows.length===1?'':'s'}, most recently expired first. PowerWave Cal Sheets only (Expired folder and past dated folders).</p>
+    <div class="tw"><table><thead><tr><th>Unit</th><th>Serial</th><th>Make / model</th><th>Due</th><th>Folder</th><th>File</th><th>Sheet</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${esc(r.unit)}</td><td>${esc(r.serial)}</td><td>${esc(r.model)}</td><td>${esc(r.due||'')}</td><td>${esc(r.folder)}</td><td>${esc(r.file)}</td><td><button type="button" class="btn sec xc-open" data-i="${i}">Open sheet</button></td></tr>`).join('')}</tbody></table></div>`;
+   box.querySelectorAll('.xc-open').forEach(b=>b.onclick=async()=>{
+    const r=rows[+b.dataset.i];
+    if(!r||!r.storage){toast('Sheet not uploaded');return}
+    try{const u=await Auth.pdfUrl(r.storage);const w=window.open(u,'_blank','noopener');if(!w)location.href=u}
+    catch(e){toast('Cal sheet: '+(e.message||e))}
+   });
+  })()},
  estimates(){if(!Auth.isAdmin){app.innerHTML='<p class="warn">Admins only.</p>';return}const d=document.createElement('div');d.className='hd';d.innerHTML='<h1>Estimates</h1><span class="s">Estimates (admin only)</span>';app.append(d);
   Estimates.setJobs(()=>[...new Set(((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job).filter(j=>j&&j!=='Unassigned'))].sort());Estimates.view(app)},
  rentals(){head('Live Rentals');
