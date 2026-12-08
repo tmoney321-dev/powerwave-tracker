@@ -110,28 +110,42 @@ const EstCore=(()=>{
   {cat:'meter',label:'Meters',words:['meter','metering'],tags:[TAGRX('\\b(?:PM|MTR)-\\d{1,2}\\b')],ment:/\b(meters?|metering|power meter|revenue meter)\b/gi},
   {cat:'busduct',label:'Bus duct',words:['bus duct','busway','bus'],tags:[],ment:/\b(bus ?duct|busway)\b/gi}];
  const normTag=t=>String(t).toUpperCase().replace(/\s+/g,'').replace(/^(?:XFMR|XFR|TR|T)-?(?=\d)/,'TX-').replace(/^52-?(?=[A-Z0-9])/,'52-').replace(/^(52|CB|MCCB|ACB|VCB|BKR|BRKR|TX|XFMR|XFR|TR|SWGR|SWG|SWBD|SB|MCC|DS|DISC|FDS|NFDS|SW|FU|CT|CTS|PT|VT|FDR|FEEDER|CBL|BAT|BATT|BC|UPS|ATS|GEN|EG|SA|LA|CAP|PM|MTR|SEL)-?0*(?=\d)/,'$1-');
- function parsePrints(pages){/* pages: [{page:1, text:'...', file:'name'}] */
-  const R={};const pageKey=p=>(p.file?p.file+' p':'p')+p.page;
-  for(const p of pages){const T=String(p.text||'').replace(/[–—]/g,'-');
-   for(const c of PCAT){const it=R[c.cat]||(R[c.cat]={cat:c.cat,label:c.label,tags:{},pages:new Set(),perPage:{},ansi:new Set(),mentions:0});
+ const alnum=x=>String(x).toUpperCase().replace(/[^A-Z0-9]/g,'');
+ const pgKey=p=>(p.file?p.file+' p':'p')+p.page;
+ function parsePrints(pages){/* pages: [{page:1, text:'...', file:'name', ocr:bool, low:['words OCR was unsure about']}] */
+  const R={};
+  for(const p of pages){let T=String(p.text||'').replace(/[–—]/g,'-');if(p.ocr)T=T.replace(/\b(52|CB|DS|SW|TX|PT|VT|SEL|SWGR|SWBD|FDR|MCC|SA)[:.;_](?=[A-Z]?\d)/gi,'$1-');const K=pgKey(p);const low=(p.low||[]).map(alnum).filter(w=>w.length>=2);
+   const unsure=raw=>{if(!p.ocr)return false;const a=alnum(raw);return !!a&&low.some(w=>a.includes(w)||w.includes(a))};
+   for(const c of PCAT){const it=R[c.cat]||(R[c.cat]={cat:c.cat,label:c.label,tags:{},pages:new Set(),occ:{},ansi:new Set(),mentions:0});
     let hit=false;
-    for(const rx of c.tags){rx.lastIndex=0;let m;while((m=rx.exec(T))){const t=normTag(m[0]);
-      if(c.cat==='relay'){it.perPage[pageKey(p)]=(it.perPage[pageKey(p)]||0)+1}else{(it.tags[t]=it.tags[t]||new Set()).add(pageKey(p))}hit=true}}
-    if(c.ratio){c.ratio.lastIndex=0;const n=(T.match(c.ratio)||[]).length;if(n){it.perPage[pageKey(p)]=Math.max(it.perPage[pageKey(p)]||0,n);hit=true}}
+    for(const rx of c.tags){rx.lastIndex=0;let m;while((m=rx.exec(T))){const t=normTag(m[0]);const u=unsure(m[0]);
+      if(c.cat==='relay'){(it.occ[K]=it.occ[K]||[]).push({n:t,u})}else{const e=it.tags[t]=it.tags[t]||{};e[K]=(K in e)?(e[K]&&u):u}hit=true}}
+    if(c.ratio){c.ratio.lastIndex=0;const ms=T.match(c.ratio)||[];if(ms.length){const list=ms.map(r=>({n:c.cat.toUpperCase()+' '+r.replace(/\s+/g,'').replace(/A$/i,'').toUpperCase(),u:unsure(r)}));if(list.length>((it.occ[K]||[]).length))it.occ[K]=list;hit=true}}
     c.ment.lastIndex=0;const mm=T.match(c.ment)||[];if(mm.length){it.mentions+=mm.length;hit=true}
     if(c.ansi&&/relay|device|ansi|sel|multilin|protect/i.test(T)){c.ansi.lastIndex=0;(T.match(c.ansi)||[]).forEach(a=>it.ansi.add(a))}
-    if(hit)it.pages.add(pageKey(p))}}
+    if(hit)it.pages.add(K)}}
   const out=[];
   for(const c of PCAT){const it=R[c.cat];if(!it||!it.pages.size)continue;
-   const tagList=Object.keys(it.tags).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
-   let count=null,basis='';
+   const names=Object.keys(it.tags);/* first seen order, as on the prints */
+   let count=null,basis='',tags=[];
    if(c.site){count=1;basis='site'}
-   else if(tagList.length){count=tagList.length;basis='tags'}
-   else if(Object.keys(it.perPage).length){count=Math.max(...Object.values(it.perPage));basis=c.cat==='relay'?'relay models on one sheet':'ratings on one sheet'}
-   if(c.cat==='relay'&&tagList.length===0&&!Object.keys(it.perPage).length&&!it.mentions&&!it.ansi.size)continue;
+   else if(names.length){tags=names.slice(0,80).map(n=>({n,pg:Object.keys(it.tags[n]),u:Object.values(it.tags[n]).every(Boolean)}));count=names.length;basis='tags'}
+   else if(Object.keys(it.occ).length){const best=Object.keys(it.occ).sort((a,b)=>it.occ[b].length-it.occ[a].length)[0];tags=it.occ[best].slice(0,80).map(o=>({n:o.n,pg:[best],u:o.u}));count=it.occ[best].length;basis=c.cat==='relay'?'relay models on one sheet':'ratings on one sheet'}
+   if(c.cat==='relay'&&!tags.length&&!it.mentions&&!it.ansi.size)continue;
    if(count==null&&it.mentions<1)continue;
-   out.push({cat:c.cat,label:c.label,count,basis,tags:tagList.slice(0,60),tagPages:Object.fromEntries(tagList.slice(0,60).map(t=>[t,[...it.tags[t]]])),pages:[...it.pages].slice(0,40),ansi:[...it.ansi].slice(0,20),mentions:it.mentions})}
+   out.push({cat:c.cat,label:c.label,count,basis,tags,pages:[...it.pages].slice(0,40),ansi:[...it.ansi].slice(0,20),mentions:it.mentions})}
   return out}
+ /* ---------- tag names under estimate lines ---------- */
+ const tagsOf=l=>Array.isArray(l&&l.tags)?l.tags:[];
+ const pgFile=k=>(/^(.*?)\s?p\d+$/.exec(k)||[])[1]||'';
+ const multiFile=l=>new Set(tagsOf(l).flatMap(t=>(t.pg||[]).map(pgFile))).size>1;
+ const pgShort=(keys,multi)=>[...new Set((keys||[]).map(k=>{const m=/^(.*?)\s?p(\d+)$/.exec(k);if(!m)return String(k);return (multi&&m[1]?m[1]+' ':'')+'p'+m[2]}))].join(', ');
+ const tagLabel=(t,multi)=>t.n+' ('+[pgShort(t.pg,multi)||'added by hand',t.u?'check':''].filter(Boolean).join(', ')+')';
+ const tagsText=l=>{const m=multiFile(l);return tagsOf(l).map(t=>tagLabel(t,m)).join('; ')};
+ const cleanTag=t=>({n:noDollars(t.n).slice(0,40),pg:(t.pg||[]).map(x=>String(x).slice(0,80)).slice(0,10),u:!!t.u});
+ /* qty follows the tag count when tags exist, unless the user set qty by hand (qty_manual) */
+ function syncQty(l){if(tagsOf(l).length&&!l.qty_manual)l.qty=tagsOf(l).length;return l}
+ function attachTags(l,row){l.cat=row.cat;l.tags=(row.tags||[]).map(cleanTag);l.print_count=row.count;l.qty_manual=false;if(l.tags.length){if((+l.qty||0)!==l.tags.length&&(+l.qty||0)>0)l.qty_manual=true;else l.qty=l.tags.length}return l}
  const catOf=c=>PCAT.find(x=>x.cat===c);
  function lineHasCat(text,cat){const c=catOf(cat);if(!c)return false;if(cat==='transformer')text=String(text||'').replace(/\b(current|potential|voltage|instrument)\s+transformers?\b|\((cts?|pts?|vts?)[^)]*\)/gi,' ');const T=new Set(toks(text));const low=' '+String(text||'').toLowerCase()+' ';
   return c.words.some(w=>w.includes(' ')?low.includes(' '+w+' ')||low.includes(w):T.has(w))}
@@ -139,7 +153,7 @@ const EstCore=(()=>{
  function comparePrints(items,lines,scopeCatsList,ignored){const SC=new Set(scopeCatsList||[]);const ig=new Set(ignored||[]);const res={misses:[],covered:[],ignored:[]};
   for(const it of items){const L=(lines||[]).filter(l=>lineHasCat(l.task+' '+(l.source||''),it.cat));const qty=L.reduce((s,l)=>s+(+l.qty||0),0);
    const inScope=SC.has(it.cat);
-   const row={...it,quoteQty:qty,lines:L.map(l=>l.task).slice(0,4),inScope};
+   const row={...it,quoteQty:qty,lines:L.map(l=>l.task).slice(0,4),matchLines:L,inScope};
    if(ig.has(it.cat)){res.ignored.push(row);continue}
    if(!L.length){row.why=inScope?'on the prints and in the scope text, but no estimate line':'on the prints, no estimate line';res.misses.push(row)}
    else if(it.count!=null&&!/site/.test(it.basis)&&it.count>qty){row.why=`prints show ${it.count}, estimate has ${qty}`;res.misses.push(row)}
@@ -148,14 +162,24 @@ const EstCore=(()=>{
  function stdForCat(cat,label,std){const m=matchStd(label,std);if(m.std)return {std:m.std};
   const c=catOf(cat);if(!c)return {none:true};const rows=(std||[]).filter(s=>lineHasCat(s.task+' '+(s.keywords||[]).join(' '),cat));
   if(rows.length===1)return {std:rows[0]};if(rows.length>1)return {ambiguous:rows.map(r=>r.task)};return {none:true}}
- function lineFromPrint(row,std){const add=row.count==null?1:Math.max(1,row.count-(row.quoteQty||0));
-  const l={task:row.label+(row.tags&&row.tags.length&&row.tags.length<=8?' ('+row.tags.join(', ')+')':''),source:'from prints: '+row.pages.slice(0,6).join(', '),qty:add,unit:'each',per:{reg:null,ot:null,tr:null,sr:null},std:null,match:'manual',flag:row.count==null?'count not clear on prints, set to 1':''};
+ function lineFromPrint(row,std){/* ONE line with the count, tag names listed under it. If other lines already hold some of the tags, only the unattached ones go on the new line. */
+  const used=new Set((row.matchLines||[]).flatMap(l=>tagsOf(l).map(t=>t.n)));const fresh=(row.tags||[]).filter(t=>!used.has(t.n));
+  const hasLines=(row.matchLines||[]).length>0;let qty,tags;
+  if(fresh.length&&(row.tags||[]).length){tags=fresh.map(cleanTag);qty=tags.length}
+  else{tags=[];qty=row.count==null?1:Math.max(1,hasLines?row.count-(row.quoteQty||0):row.count)}
+  const l={task:row.label,source:'from prints: '+pgShort(row.pages,false),qty,unit:'each',per:{reg:null,ot:null,tr:null,sr:null},std:null,match:'manual',flag:row.count==null?'count not clear on prints, set to 1':'',cat:row.cat,tags,print_count:row.count,qty_manual:false};
   if(catOf(row.cat)&&catOf(row.cat).site)l.unit='site';
   const m=stdForCat(row.cat,row.label,std);
   if(m.std){l.per={reg:+m.std.regular_hours||0,ot:+m.std.overtime_hours||0,tr:+m.std.travel_hours||0,sr:+m.std.setup_report_hours||0};l.std={id:m.std.id||'',task:m.std.task,unit:m.std.unit||'each'};l.unit=m.std.unit||l.unit;l.match='standard'}
   else l.flag=[l.flag,m.ambiguous?'no standard hours (more than one match: '+m.ambiguous.slice(0,3).join(', ')+')':'no standard hours match, enter by hand'].filter(Boolean).join('; ');
   return l}
- return {parseScope,qtyOf,parseMaster,matchStd,fill,totals,lineTotal,docxText,toks,noDollars,r2,parsePrints,comparePrints,lineFromPrint,lineHasCat,scopeCats,PCAT};
+ /* tags go onto existing lines that match one category only and hold no tags yet */
+ function autoAttach(lines,items){let n=0;const hasItem=new Set(items.filter(i=>(i.tags||[]).length).map(i=>i.cat));
+  for(const it of items){if(!(it.tags||[]).length)continue;
+   const L=(lines||[]).filter(l=>!tagsOf(l).length&&(!l.cat||l.cat===it.cat)&&lineHasCat(l.task+' '+(l.source||''),it.cat)&&PCAT.filter(c=>lineHasCat(l.task+' '+(l.source||''),c.cat)).length===1);
+   if(L.length===1&&!(lines||[]).some(l=>l.cat===it.cat&&tagsOf(l).length)){attachTags(L[0],it);n++}}
+  return n}
+ return {parseScope,qtyOf,parseMaster,matchStd,fill,totals,lineTotal,docxText,toks,noDollars,r2,parsePrints,comparePrints,lineFromPrint,lineHasCat,scopeCats,PCAT,tagsOf,tagsText,tagLabel,pgShort,multiFile,syncQty,attachTags,autoAttach,cleanTag};
 })();
 if(typeof module!=='undefined')module.exports=EstCore;
 
@@ -186,30 +210,36 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
   TW=await Tesseract.createWorker('eng',1,{workerPath:abs('vendor/tesseract/worker.min.js'),corePath:abs('vendor/tesseract/core'),langPath:abs('vendor/tesseract/lang'),workerBlobURL:false,gzip:true});
   await TW.setParameters({tessedit_pageseg_mode:'11',preserve_interword_spaces:'1',user_defined_dpi:'200'});return TW}
  async function ocrEnd(){if(TW){try{await TW.terminate()}catch(e){}TW=null}}
- async function ocrCanvas(cv){const w=await ocrWorker();const r=await w.recognize(cv);return (r&&r.data&&r.data.text)||''}
+ async function ocrCanvas(cv){const w=await ocrWorker();const r=await w.recognize(cv,{},{blocks:true,text:true});const d=(r&&r.data)||{};let words=d.words||[];
+  if(!words.length&&d.blocks)for(const b of d.blocks)for(const p of (b.paragraphs||[]))for(const l of (p.lines||[]))for(const x of (l.words||[]))words.push(x);
+  return {text:d.text||'',low:words.filter(x=>x&&x.text&&x.confidence<80).map(x=>String(x.text).slice(0,40)).slice(0,400)}}
  const fitCanvas=(w,h,max)=>{const k=Math.min(1,max/Math.max(w,h));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));return [c,k]};
  async function readPrint(f,prog,budget){const e=ext(f.name),L=LIM(),out={name:f.name.slice(0,200),pages:[],ocr:[],skipped:[],note:''};const tag=f.name.replace(/\.[a-z0-9]+$/i,'').slice(0,40);
   if(e==='pdf'){const P=await Intake.pdfjs();const doc=await P.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false,disableFontFace:true}).promise;
    const n=Math.min(doc.numPages,L.pages);if(doc.numPages>n)out.note=`Read the first ${n} of ${doc.numPages} pages.`;
    for(let i=1;i<=n;i++){prog(`${f.name}: page ${i} of ${n}, reading text`);const pg=await doc.getPage(i);const tc=await pg.getTextContent();const rows={};
     tc.items.forEach(t=>{const y=Math.round(t.transform[5]/3);(rows[y]=rows[y]||[]).push(t)});
-    let text=Object.keys(rows).sort((a,b)=>b-a).map(y=>rows[y].sort((a,b)=>a.transform[4]-b.transform[4]).map(t=>t.str).join('  ')).join('\n');
+    let low=[],isOcr=false;let text=Object.keys(rows).sort((a,b)=>b-a).map(y=>rows[y].sort((a,b)=>a.transform[4]-b.transform[4]).map(t=>t.str).join('  ')).join('\n');
     if(text.replace(/\s/g,'').length<40){if(budget.ocr>0){budget.ocr--;prog(`${f.name}: page ${i} of ${n}, no text layer, running OCR (slow)`);
       const vp=pg.getViewport({scale:1});const sc=Math.min(4,L.px/Math.max(vp.width,vp.height));const v2=pg.getViewport({scale:sc});const [cv]=fitCanvas(v2.width,v2.height,L.px);
-      await pg.render({canvasContext:cv.getContext('2d'),viewport:pg.getViewport({scale:sc*Math.min(1,cv.width/v2.width)})}).promise;text=await ocrCanvas(cv);out.ocr.push(i);cv.width=cv.height=1}
+      await pg.render({canvasContext:cv.getContext('2d'),viewport:pg.getViewport({scale:sc*Math.min(1,cv.width/v2.width)})}).promise;const o=await ocrCanvas(cv);text=o.text;low=o.low;isOcr=true;out.ocr.push(i);cv.width=cv.height=1}
      else out.skipped.push(i)}
-    out.pages.push({page:i,text,file:tag});pg.cleanup()}
+    out.pages.push({page:i,text,file:tag,ocr:isOcr,low});pg.cleanup()}
    await doc.destroy()}
   else if(['png','jpg','jpeg','webp'].includes(e)){if(budget.ocr<=0){out.skipped.push(1);return out}budget.ocr--;prog(`${f.name}: running OCR (slow)`);
    const bm=await createImageBitmap(f);const [cv]=fitCanvas(bm.width,bm.height,L.px);cv.getContext('2d').drawImage(bm,0,0,cv.width,cv.height);bm.close&&bm.close();
-   out.pages.push({page:1,text:await ocrCanvas(cv),file:tag});out.ocr.push(1);cv.width=cv.height=1}
+   const o=await ocrCanvas(cv);out.pages.push({page:1,text:o.text,file:tag,ocr:true,low:o.low});out.ocr.push(1);cv.width=cv.height=1}
   else throw new Error('use PDF, PNG, JPG or WEBP prints');
   return out}
  function mergeItems(files){const M={};
-  for(const f of files)for(const it of (f.items||[])){const m=M[it.cat]||(M[it.cat]={...it,tags:[],tagPages:{},pages:[],ansi:[],count:null,basis:it.basis,mentions:0});
-   (it.tags||[]).forEach(t=>{if(!m.tagPages[t]){m.tagPages[t]=[];m.tags.push(t)}m.tagPages[t].push(...((it.tagPages||{})[t]||[]))});
-   m.pages=[...new Set([...m.pages,...(it.pages||[])])];m.ansi=[...new Set([...m.ansi,...(it.ansi||[])])];m.mentions+=it.mentions||0;
-   if(it.basis==='tags'||m.tags.length){m.count=m.tags.length;m.basis='tags'}else if(it.count!=null)m.count=Math.max(m.count||0,it.count)}
+  for(const f of files)for(const it of (f.items||[])){
+   const tg=(it.tags||[]).map(t=>typeof t==='string'?{n:t,pg:(it.tagPages||{})[t]||[],u:false}:t);
+   const m=M[it.cat]||(M[it.cat]={cat:it.cat,label:it.label,tags:[],pages:[],ansi:[],count:null,basis:it.basis,mentions:0,_named:false,_occ:null,_cnt:null});
+   if(it.basis==='tags'){for(const t of tg){const ex=m.tags.find(x=>x.n===t.n);if(ex){ex.pg=[...new Set([...ex.pg,...(t.pg||[])])];ex.u=ex.u&&!!t.u}else m.tags.push({n:t.n,pg:[...(t.pg||[])],u:!!t.u})}m._named=true}
+   else{if(tg.length&&(!m._occ||tg.length>m._occ.length)){m._occ=tg.map(x=>({n:x.n,pg:[...(x.pg||[])],u:!!x.u}));m.basis=it.basis}if(it.count!=null)m._cnt=Math.max(m._cnt||0,it.count);if(!m._named&&!m._occ)m.basis=it.basis}
+   m.pages=[...new Set([...m.pages,...(it.pages||[])])];m.ansi=[...new Set([...m.ansi,...(it.ansi||[])])];m.mentions+=it.mentions||0}
+  for(const m of Object.values(M)){if(m._named){m.count=m.tags.length;m.basis='tags'}
+   else if(m._occ){m.tags=m._occ;m.count=m._occ.length}else m.count=m._cnt;delete m._named;delete m._occ;delete m._cnt}
   return Object.values(M).sort((a,b)=>E.PCAT.findIndex(c=>c.cat===a.cat)-E.PCAT.findIndex(c=>c.cat===b.cat))}
  const blankLine=()=>({id:Math.random().toString(36).slice(2),task:'',source:'added by hand',qty:1,unit:'each',per:{reg:null,ot:null,tr:null,sr:null},std:null,match:'manual',flag:''});
  function newEst(job){return {id:null,name:'',job_name:job||'',status:'draft',notes:'',lines:[],scope_files:[],prints_check:{},standard_sheet_id:sheet&&sheet.id||null}}
@@ -265,22 +295,31 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
   if(saving){again=true;return}saving=true;st={s:'saving'};paint();
   try{for(const [arr,kind] of [[pending,'scope'],[pendingPrints,'prints']]){while(arr.length){const f=arr[0];const path=Auth.uid+'/'+ts()+'-'+(kind==='prints'?'print':'scope')+'-'+safe(f.name);await Auth.est.upload(path,f);
      q.scope_files=[...(q.scope_files||[]),{name:f.name.slice(0,200),path,size:f.size,kind}];(((q.prints_check||{}).files)||[]).forEach(x=>{if(kind==='prints'&&x.name===f.name.slice(0,200)&&!x.path)x.path=path});arr.shift()}}
-   const lines=q.lines.map(({id,...l})=>({...l,task:E.noDollars(l.task),source:E.noDollars(l.source)}));
+   const lines=q.lines.map(({id,_new,...l})=>({...l,task:E.noDollars(l.task),source:E.noDollars(l.source),...(E.tagsOf(l).length?{tags:E.tagsOf(l).map(E.cleanTag)}:{})}));
    const id=await Auth.est.save({id:q.id||undefined,name:q.name.slice(0,200),job_name:(q.job_name||'').slice(0,200),status:q.status,notes:q.notes||'',lines,totals:E.totals(lines),scope_files:q.scope_files||[],prints_check:q.prints_check||{},standard_sheet_id:q.standard_sheet_id||(sheet&&sheet.id)||null});
    if(cur===q)q.id=id;st={s:'saved',at:new Date().toISOString()};paint();return true}
   catch(e){st={s:'error',msg:e.message};paint();if(!auto)say('Failed: '+e.message);return false}
   finally{saving=false;if(again){again=false;setTimeout(()=>doSave(true),300)}}}
  /* ---------- editor ---------- */
+ function tagRow(l,i){if(!Array.isArray(l.tags))return '';const T=E.tagsOf(l),n=T.length,multi=E.multiFile(l),q=+l.qty||0;
+  const note=n&&q!==n?`<span class="warnl">Qty is ${esc(q)} but ${n} tag name${n===1?' is':'s are'} listed.</span> <button type="button" class="sec sm tg_sync">Set qty to ${n}</button>`:'';
+  return `<tr class="tagrow" data-ti="${i}"><td colspan="10"><div class="tgh s"><b>Tag names (${n})</b>${n?' as read from the prints. Edit, remove or add names. Qty follows the count unless you set it by hand.':' Add the equipment names for this line.'} ${note}</div>
+   <div class="tgs">${T.map((t,k)=>`<span class="tg${t.u?' u':''}" data-k="${k}"><input class="tg_n" value="${esc(t.n)}" size="${Math.max(6,Math.min(18,String(t.n).length+1))}" aria-label="Tag name"><i class="tg_p">${esc(E.pgShort(t.pg,multi)||'by hand')}</i>${t.u?'<b class="tg_f" title="The OCR was not sure about this name. Check it against the print, then edit it if needed.">check</b>':''}<button type="button" class="tg_x" aria-label="Remove tag ${esc(t.n)}">×</button></span>`).join('')}
+    <span class="tg add"><input class="tg_new" placeholder="Add a tag" size="9" aria-label="New tag name"><button type="button" class="sec sm tg_add">Add</button></span></div></td></tr>`}
  function printsPanel(q){const pc=q.prints_check||{};const files=pc.files||[];if(!files.length)return '';
   const items=mergeItems(files);const R=E.comparePrints(items,q.lines,pc.scope_cats||[],pc.ignored||[]);
-  const cnt=r=>r.count==null?'count not clear':String(r.count);const pg=r=>esc(r.pages.slice(0,8).join(', ')+(r.pages.length>8?' and more':''));
-  const tagTxt=r=>r.tags&&r.tags.length?`<div class="s">Tags: ${esc(r.tags.slice(0,14).join(', '))}${r.tags.length>14?' and more':''}</div>`:(r.ansi&&r.ansi.length?`<div class="s">Device numbers seen: ${esc(r.ansi.join(', '))}</div>`:'');
+  const cnt=r=>r.count==null?'count not clear':String(r.count);
+  const missBtns=r=>{const one=r.matchLines.length===1&&r.count!=null;const add=E.lineFromPrint(r,std);
+   if(!r.matchLines.length)return '<button type="button" class="sm p_add">Add to estimate</button>';
+   return (one?`<button type="button" class="sm p_upd">Update qty to ${esc(r.count)}</button>`:'')+`<button type="button" class="${one?'sec ':''}sm p_add">${one?'Add the other '+esc(add.qty)+' as a new line':'Add to estimate'}</button>`};
+  const attachBox=r=>{if(!(r.tags||[]).length||r.matchLines.some(l=>E.tagsOf(l).length))return '';return ` <span class="pcatt" data-cat="${r.cat}"><select class="p_sel" data-plain aria-label="Line to attach the tag names to">${r.matchLines.map((l,k)=>`<option value="${k}">${esc(l.task.slice(0,40))}</option>`).join('')}</select> <button type="button" class="sec sm p_att">Attach ${r.tags.length} tag names</button></span>`};const pg=r=>esc(E.pgShort(r.pages.slice(0,8),new Set(r.pages.map(k=>(/^(.*?)\s?p\d+$/.exec(k)||[])[1]||'')).size>1)+(r.pages.length>8?' and more':''));
+  const tagTxt=r=>r.tags&&r.tags.length?`<div class="s">Tag names read: ${esc(r.tags.slice(0,16).map(t=>E.tagLabel(t,E.multiFile({tags:r.tags}))).join('; '))}${r.tags.length>16?' and more':''}</div>`:(r.ansi&&r.ansi.length?`<div class="s">Device numbers seen: ${esc(r.ansi.join(', '))}</div>`:'');
   return `<div class="pchk"><h3>Possible misses (${R.misses.length})</h3>
    <p class="s">These are suggestions to review, not certain. The software read the prints and these items may be missing from the estimate or have a lower quantity. Counts can be wrong, so check the prints before adding.</p>
    ${R.misses.length?R.misses.map(r=>`<div class="icard look pmiss" data-cat="${r.cat}"><div class="ihead"><b>${esc(r.label)}</b><span class="pill amber">On prints: ${esc(cnt(r))}</span></div>
      <p class="s">${esc(r.why)}${r.lines.length?'. Matching lines: '+esc(r.lines.join('; ')):''}</p>${tagTxt(r)}<div class="s">Pages: ${pg(r)}</div>
-     <div class="row ibtns"><button type="button" class="sm p_add">Add to estimate</button><button type="button" class="sec sm p_ign">Ignore</button></div></div>`).join(''):'<p class="s ok">Nothing looks missing. Still check the prints yourself.</p>'}
-   ${R.covered.length?`<details class="fold" open><summary>Covered (${R.covered.length})</summary><ul class="pcov">${R.covered.map(r=>`<li>${esc(r.label)}: prints ${esc(cnt(r))}, estimate ${esc(r.quoteQty)}</li>`).join('')}</ul></details>`:''}
+     <div class="row ibtns">${missBtns(r)}<button type="button" class="sec sm p_ign">Ignore</button></div></div>`).join(''):'<p class="s ok">Nothing looks missing. Still check the prints yourself.</p>'}
+   ${R.covered.length?`<details class="fold" open><summary>Covered (${R.covered.length})</summary><ul class="pcov">${R.covered.map(r=>`<li>${esc(r.label)}: prints ${esc(cnt(r))}, estimate ${esc(r.quoteQty)}${attachBox(r)}</li>`).join('')}</ul></details>`:''}
    ${R.ignored.length?`<details class="fold"><summary>Ignored (${R.ignored.length})</summary>${R.ignored.map(r=>`<div class="row" data-cat="${r.cat}">${esc(r.label)} <button type="button" class="sec sm p_unign">Undo</button></div>`).join('')}</details>`:''}
    <p class="s">Read ${files.length} print file(s)${pc.ran_at?' on '+esc(tCT(pc.ran_at)):''}. ${esc(files.map(f=>f.name+': '+f.pages+' page(s)'+(f.ocr&&f.ocr.length?', OCR on '+f.ocr.length:'')+(f.skipped&&f.skipped.length?', '+f.skipped.length+' scanned page(s) skipped (OCR limit)':'')+(f.note?' '+f.note:'')).join('; '))}</p></div>`}
  function editor(box){const q=cur;boxRef=box;const T=E.totals(q.lines);const jobs=jobsFn();
@@ -293,11 +332,11 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
    <div class="dropz eq_dz" tabindex="0" role="button"><b>Drop the job scope</b><span>pdf, docx, xlsx, csv or txt. Line items with quantities are pulled out and matched to the master sheet${sheet?'':' (no master sheet yet, so hours stay blank)'}.</span><input type="file" multiple accept=".pdf,.docx,.xlsx,.xls,.csv,.txt" hidden></div>
    <div id="eq_files" class="s">${[...sf.map(f=>`<a href="#" class="eq_f" data-p="${esc(f.path)}">${esc(f.name)}</a>`),...pending.map(f=>esc(f.name)+' (saved with the estimate)')].join(' · ')}</div>
    <div class="tw"><table class="eqt"><thead><tr><th>Task</th><th>Qty</th><th>Unit</th><th>Reg / unit</th><th>OT / unit</th><th>Travel / unit</th><th>Setup, report / unit</th><th>Total hrs</th><th>Match</th><th></th></tr></thead><tbody>
-   ${q.lines.map((l,i)=>`<tr data-i="${i}" class="${l.flag?'flagged':''}${l._new?' added':''}"><td data-l="Task"><input class="e_task" value="${esc(l.task)}">${l.source&&l.source!==l.task?`<div class="s">From: ${esc(l.source)}</div>`:''}</td>
+   ${q.lines.map((l,i)=>`<tr data-i="${i}" class="${l.flag?'flagged':''}${l._new?' added':''}"><td data-l="Task"><input class="e_task" value="${esc(l.task)}">${l.source&&l.source!==l.task?`<div class="s">From: ${esc(l.source)}</div>`:''}${Array.isArray(l.tags)?'':'<button type="button" class="lnk tg_start">Add tag names</button>'}</td>
      <td data-l="Qty"><input class="e_qty" type="number" min="0" step="1" value="${esc(l.qty)}"></td><td data-l="Unit"><input class="e_unit" value="${esc(l.unit||'each')}"></td>
      ${['reg','ot','tr','sr'].map(k=>`<td data-l="${{reg:'Reg',ot:'OT',tr:'Travel',sr:'Setup, report'}[k]} / unit"><input class="e_h" data-k="${k}" type="number" min="0" step="0.25" value="${esc((l.per||{})[k]??'')}"></td>`).join('')}
      <td data-l="Total hrs"><b>${h2(E.lineTotal(l))}</b></td><td data-l="Match" class="s">${l.std?'Standard: '+esc(l.std.task):'Manual'}${l.flag?`<div class="warnl">${esc(l.flag)}</div>`:''}</td>
-     <td><button type="button" class="sec sm danger e_rm">Remove</button></td></tr>`).join('')||'<tr><td colspan="10" class="s">No lines yet. Drop a scope or add a line.</td></tr>'}
+     <td><button type="button" class="sec sm danger e_rm">Remove</button></td></tr>${tagRow(l,i)}`).join('')||'<tr><td colspan="10" class="s">No lines yet. Drop a scope or add a line.</td></tr>'}
    </tbody><tfoot><tr><td colspan="3"><b>Totals</b>${T.blank?` <span class="pill amber">${T.blank} line(s) with no hours</span>`:''}</td><td><b>${h2(T.reg)}</b></td><td><b>${h2(T.ot)}</b></td><td><b>${h2(T.tr)}</b></td><td><b>${h2(T.sr)}</b></td><td><b>${h2(T.total)}</b></td><td colspan="2"></td></tr></tfoot></table></div>
    <div class="kpis"><div class="kpi"><b>${h2(T.total)}</b><span>total hours</span></div><div class="kpi"><b>${h2(T.reg)}</b><span>regular</span></div><div class="kpi"><b>${h2(T.ot)}</b><span>overtime</span></div><div class="kpi"><b>${h2(T.tr)}</b><span>travel</span></div><div class="kpi"><b>${h2(T.sr)}</b><span>setup and report</span></div></div>
    <details class="fold prints" open><summary>Prints check</summary>
@@ -316,11 +355,19 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
   ['#eq_name','#eq_job','#eq_status','#eq_notes'].forEach(s=>$(s).onchange=changed);
   box.querySelectorAll('tr[data-i]').forEach(tr=>{const l=q.lines[+tr.dataset.i];
    tr.querySelector('.e_task').onchange=e=>{l.task=E.noDollars(e.target.value);if(!l.std&&sheet){E.fill(l,std)}changed();editor(box)};
-   tr.querySelector('.e_qty').onchange=e=>{l.qty=Math.max(0,+e.target.value||0);l.flag=(l.flag||'').replace(/(quantity not stated|count not clear on prints), set to 1(; )?/,'');changed();editor(box)};
+   tr.querySelector('.e_qty').onchange=e=>{l.qty=Math.max(0,+e.target.value||0);if(E.tagsOf(l).length)l.qty_manual=l.qty!==E.tagsOf(l).length;l.flag=(l.flag||'').replace(/(quantity not stated|count not clear on prints), set to 1(; )?/,'');changed();editor(box)};
    tr.querySelector('.e_unit').onchange=e=>{l.unit=E.noDollars(e.target.value)||'each';changed()};
    tr.querySelectorAll('.e_h').forEach(inp=>inp.onchange=e=>{const v=e.target.value===''?null:Math.max(0,+e.target.value);l.per={...(l.per||{}),[inp.dataset.k]:v};if(l.std){l.match='edited';l.std={...l.std,edited:true}}
     if(['reg','ot','tr','sr'].some(k=>l.per[k]!=null))l.flag=(l.flag||'').replace(/(^|; )no standard hours[^;]*/,'').replace(/^; /,'');changed();editor(box)});
-   tr.querySelector('.e_rm').onclick=()=>{q.lines.splice(+tr.dataset.i,1);changed();editor(box)}});
+   tr.querySelector('.e_rm').onclick=()=>{q.lines.splice(+tr.dataset.i,1);changed();editor(box)};
+   const ts=tr.querySelector('.tg_start');if(ts)ts.onclick=()=>{keep();l.tags=[];editor(box);const r=box.querySelector(`tr.tagrow[data-ti="${tr.dataset.i}"] .tg_new`);if(r)r.focus()}});
+  box.querySelectorAll('tr.tagrow').forEach(tr=>{const l=q.lines[+tr.dataset.ti];const T=l.tags;
+   tr.querySelectorAll('.tg').forEach(sp=>{const k=+sp.dataset.k;if(isNaN(k))return;
+    sp.querySelector('.tg_n').onchange=e=>{const v=E.noDollars(e.target.value).trim().slice(0,40);if(!v)T.splice(k,1);else{T[k].n=v;T[k].u=false}E.syncQty(l);changed();editor(box)};
+    sp.querySelector('.tg_x').onclick=()=>{T.splice(k,1);E.syncQty(l);changed();editor(box)}});
+   const add=()=>{const inp=tr.querySelector('.tg_new');const v=E.noDollars(inp.value).trim().slice(0,40);if(!v)return;keep();T.push({n:v,pg:[],u:false});E.syncQty(l);dirty();editor(box);const r=box.querySelector(`tr.tagrow[data-ti="${tr.dataset.ti}"] .tg_new`);if(r)r.focus()};
+   tr.querySelector('.tg_add').onclick=add;tr.querySelector('.tg_new').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add()}};
+   const sy=tr.querySelector('.tg_sync');if(sy)sy.onclick=()=>{keep();l.qty=T.length;l.qty_manual=false;dirty();editor(box)}});
   $('#eq_add').onclick=()=>{keep();q.lines.push(blankLine());dirty();editor(box);const t=box.querySelectorAll('.e_task');if(t.length)t[t.length-1].focus()};
   const fb=$('#eq_fill');if(fb)fb.onclick=()=>{keep();let n=0;q.lines.forEach(l=>{if(['reg','ot','tr','sr'].every(k=>(l.per||{})[k]==null)){E.fill(l,std);if(l.std)n++}});say(n+' line(s) filled');dirty();editor(box)};
   box.querySelectorAll('.eq_f').forEach(a=>a.onclick=async e=>{e.preventDefault();try{window.open(await Auth.est.fileUrl(a.dataset.p),'_blank','noopener')}catch(x){say('Failed: '+x.message)}});
@@ -330,7 +377,7 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
     try{const t=await fileText(f);scopeText+='\n'+t;const L=E.parseScope(t);L.forEach(x=>{const l={...blankLine(),...x,unit:'each',source:x.source};if(sheet)E.fill(l,std);else l.flag=[l.flag,'no master sheet, enter hours by hand'].filter(Boolean).join('; ');q.lines.push(l);added++});
      pending.push(f);if(!L.length)bad.push(f.name+': no scope line items found; add lines by hand')}catch(e){bad.push(f.name+': '+e.message)}}
    q.prints_check={...(q.prints_check||{}),scope_cats:[...new Set([...((q.prints_check||{}).scope_cats||[]),...E.scopeCats(scopeText)])]};
-   say(added+' line(s) added');dirty();editor(box);if(bad.length)box.querySelector('#eq_files').insertAdjacentHTML('afterend',`<p class="warn">${bad.map(esc).join('<br>')}</p>`)};
+   const na=E.autoAttach(q.lines,mergeItems((q.prints_check||{}).files||[]));say(added+' line(s) added'+(na?'; tag names attached to '+na:''));dirty();editor(box);if(bad.length)box.querySelector('#eq_files').insertAdjacentHTML('afterend',`<p class="warn">${bad.map(esc).join('<br>')}</p>`)};
   dz.addEventListener('drop',e=>take([...(e.dataTransfer.files||[])]));inp.onchange=()=>{take([...inp.files]);inp.value=''};
   /* prints */
   const pz=$('.ep_dz'),pin=pz.querySelector('input');pz.onclick=()=>pin.click();dzFx(pz);
@@ -339,35 +386,41 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
    prog(`Reading ${files.length} print file(s)...`);
    for(const f of files){if(f.size>25e6){bad.push(f.name+': larger than 25 MB');continue}
     try{const r=await readPrint(f,prog,budget);const items=E.parsePrints(r.pages);pc.files=pc.files.filter(x=>x.name!==r.name);
-     pc.files.push({name:r.name,pages:r.pages.length,ocr:r.ocr,skipped:r.skipped,note:r.note,items:items.map(i=>({cat:i.cat,label:i.label,count:i.count,basis:i.basis,tags:i.tags,tagPages:i.tagPages,pages:i.pages,ansi:i.ansi,mentions:i.mentions}))});
+     pc.files.push({name:r.name,pages:r.pages.length,ocr:r.ocr,skipped:r.skipped,note:r.note,items:items.map(i=>({cat:i.cat,label:i.label,count:i.count,basis:i.basis,tags:i.tags,pages:i.pages,ansi:i.ansi,mentions:i.mentions}))});
      pendingPrints=pendingPrints.filter(x=>x.name!==f.name);pendingPrints.push(f);if(!items.length)bad.push(f.name+': no equipment found (try a clearer scan, or the text may be too small)')}
     catch(e){bad.push(f.name+': '+e.message)}}
-   await ocrEnd();pc.ran_at=new Date().toISOString();progress=bad.length?'':'Done reading prints.';dirty();editor(box);
+   await ocrEnd();pc.ran_at=new Date().toISOString();const na=E.autoAttach(q.lines,mergeItems(pc.files));if(na)say('Tag names attached to '+na+' existing line(s)');progress=bad.length?'':'Done reading prints.';dirty();editor(box);
    if(bad.length)box.querySelector('#ep_prog').insertAdjacentHTML('afterend',`<p class="warn">${bad.map(esc).join('<br>')}</p>`)};
   pz.addEventListener('drop',e=>takePrints([...(e.dataTransfer.files||[])]));pin.onchange=()=>{takePrints([...pin.files]);pin.value=''};
   const pcIgn=(cat,on)=>{const pc=q.prints_check;const s=new Set(pc.ignored||[]);on?s.add(cat):s.delete(cat);pc.ignored=[...s];dirty();editor(box)};
   box.querySelectorAll('.pmiss').forEach(c=>{const cat=c.dataset.cat;
-   c.querySelector('.p_add').onclick=()=>{keep();const items=mergeItems(q.prints_check.files||[]);const R=E.comparePrints(items,q.lines,q.prints_check.scope_cats||[],q.prints_check.ignored||[]);const row=R.misses.find(r=>r.cat===cat);if(!row)return;
+   const rowOf=()=>{keep();const items=mergeItems(q.prints_check.files||[]);const R=E.comparePrints(items,q.lines,q.prints_check.scope_cats||[],q.prints_check.ignored||[]);return R.misses.find(r=>r.cat===cat)};
+   c.querySelector('.p_add').onclick=()=>{const row=rowOf();if(!row)return;
     const l={...blankLine(),...E.lineFromPrint(row,std),_new:true};q.lines.push(l);q.prints_check.added=[...new Set([...(q.prints_check.added||[]),cat])];say('Added to estimate: '+row.label);dirty();editor(box);
     const tr=box.querySelector('.eqt tr.added');if(tr)tr.scrollIntoView({block:'center'})};
+   const up=c.querySelector('.p_upd');if(up)up.onclick=()=>{const row=rowOf();if(!row)return;const l=row.matchLines[0];if(!E.tagsOf(l).length&&(row.tags||[]).length)E.attachTags(l,row);
+    l.cat=row.cat;l.print_count=row.count;l.qty=row.count;l.qty_manual=E.tagsOf(l).length>0&&E.tagsOf(l).length!==row.count;l._new=true;say('Qty updated to '+row.count+': '+row.label);dirty();editor(box)};
    c.querySelector('.p_ign').onclick=()=>pcIgn(cat,true)});
+  box.querySelectorAll('.p_att').forEach(b=>b.onclick=()=>{keep();const sp=b.closest('.pcatt'),cat=sp.dataset.cat;const items=mergeItems(q.prints_check.files||[]);const R=E.comparePrints(items,q.lines,q.prints_check.scope_cats||[],q.prints_check.ignored||[]);
+   const row=[...R.misses,...R.covered,...R.ignored].find(r=>r.cat===cat);if(!row)return;const l=row.matchLines[+sp.querySelector('.p_sel').value||0];if(!l)return;E.attachTags(l,row);l._new=true;say('Tag names attached: '+row.label);dirty();editor(box)});
   box.querySelectorAll('.p_unign').forEach(b=>b.onclick=()=>pcIgn(b.closest('[data-cat]').dataset.cat,false));
   $('#eq_save').onclick=async()=>{keep();const b=$('#eq_save');b.disabled=true;const ok=await doSave(false);if(ok){say('Estimate saved');editor(box)}else b.disabled=false};
-  const rows=()=>q.lines.map(l=>[l.task,l.qty,l.unit||'each',...['reg','ot','tr','sr'].map(k=>(l.per||{})[k]??''),E.lineTotal(l),l.std?'Standard: '+l.std.task:'Manual',l.flag||'']);
-  const HEAD=['Task','Qty','Unit','Regular hrs per unit','OT hrs per unit','Travel hrs per unit','Setup and report hrs per unit','Total hrs','Match','Flag'];
+  const rows=()=>q.lines.map(l=>[l.task,l.qty,l.unit||'each',...['reg','ot','tr','sr'].map(k=>(l.per||{})[k]??''),E.lineTotal(l),l.std?'Standard: '+l.std.task:'Manual',l.flag||'',E.tagsText(l)]);
+  const rowsX=()=>q.lines.flatMap(l=>{const m=E.multiFile(l);return [[l.task,l.qty,l.unit||'each',...['reg','ot','tr','sr'].map(k=>(l.per||{})[k]??''),E.lineTotal(l),l.std?'Standard: '+l.std.task:'Manual',l.flag||''],...E.tagsOf(l).map(t=>['      '+t.n,'','','','','','','',E.pgShort(t.pg,m)||'added by hand',t.u?'check this name':''])]});
+  const HEAD=['Task','Qty','Unit','Regular hrs per unit','OT hrs per unit','Travel hrs per unit','Setup and report hrs per unit','Total hrs','Match','Flag'];const HEADC=[...HEAD,'Tag names (page)'];
   const fname=()=>'powerwave_estimate_'+(q.name||'untitled').replace(/[^A-Za-z0-9]+/g,'_').slice(0,60);
   $('#eq_csv').onclick=()=>{keep();const t=E.totals(q.lines);const cq=v=>{const s=String(v??'');return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
-   const csv=[['Estimate',q.name],['Job',q.job_name],[],HEAD,...rows(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]].map(r=>r.map(cq).join(',')).join('\n');
+   const csv=[['Estimate',q.name],['Job',q.job_name],[],HEADC,...rows(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]].map(r=>r.map(cq).join(',')).join('\n');
    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=fname()+'.csv';a.click()};
   $('#eq_xlsx').onclick=async()=>{keep();const X=await Intake.xlsx();const t=E.totals(q.lines);
-   const ws=X.utils.aoa_to_sheet([['Powerwave Services estimate (hours only)'],['Estimate',q.name],['Job',q.job_name],['Status',q.status],['Date',new Date().toISOString().slice(0,10)],[],HEAD,...rows(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]]);
+   const ws=X.utils.aoa_to_sheet([['Powerwave Services estimate (hours only)'],['Estimate',q.name],['Job',q.job_name],['Status',q.status],['Date',new Date().toISOString().slice(0,10)],[],HEAD,...rowsX(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]]);
    ws['!cols']=[{wch:48},{wch:6},{wch:8},{wch:12},{wch:12},{wch:12},{wch:14},{wch:10},{wch:30},{wch:36}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,'Estimate');X.writeFile(wb,fname()+'.xlsx')};
   $('#eq_pdf').onclick=()=>{keep();const t=E.totals(q.lines);const w=window.open('','_blank');if(!w)return say('Allow pop-ups to export the PDF');
    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(fname())}</title><style>body{font:12px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0 0 4px}
-    table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #bbb;padding:4px 6px;text-align:left;vertical-align:top}th{background:#eef2f7}td.n{text-align:right}tfoot td{font-weight:bold}.m{color:#555}@page{margin:14mm}</style></head><body>
+    table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #bbb;padding:4px 6px;text-align:left;vertical-align:top}th{background:#eef2f7}td.n{text-align:right}tfoot td{font-weight:bold}.m{color:#555}tr.tg td{border-top:0;color:#333;font-size:11px}td.ind{padding-left:28px}@page{margin:14mm}</style></head><body>
     <h1>Powerwave Services estimate</h1><div class="m">${esc(q.name)}${q.job_name?' · Job: '+esc(q.job_name):''} · ${esc(q.status)} · ${new Date().toLocaleDateString('en-US')}</div><div class="m">Hours only. Rates and dollars are not included.</div>
     <table><thead><tr><th>Task</th><th>Qty</th><th>Unit</th><th>Reg / unit</th><th>OT / unit</th><th>Travel / unit</th><th>Setup, report / unit</th><th>Total hrs</th></tr></thead><tbody>
-    ${q.lines.map(l=>`<tr><td>${esc(l.task)}${l.flag?`<div class="m">${esc(l.flag)}</div>`:''}</td><td class="n">${esc(l.qty)}</td><td>${esc(l.unit||'each')}</td>${['reg','ot','tr','sr'].map(k=>`<td class="n">${h2((l.per||{})[k])}</td>`).join('')}<td class="n">${h2(E.lineTotal(l))}</td></tr>`).join('')}</tbody>
+    ${q.lines.map(l=>`<tr><td>${esc(l.task)}${l.flag?`<div class="m">${esc(l.flag)}</div>`:''}</td><td class="n">${esc(l.qty)}</td><td>${esc(l.unit||'each')}</td>${['reg','ot','tr','sr'].map(k=>`<td class="n">${h2((l.per||{})[k])}</td>`).join('')}<td class="n">${h2(E.lineTotal(l))}</td></tr>${E.tagsOf(l).length?`<tr class="tg"><td colspan="8" class="ind">Tag names (${E.tagsOf(l).length}): ${esc(E.tagsText(l))}</td></tr>`:''}`).join('')}</tbody>
     <tfoot><tr><td colspan="3">Totals</td><td class="n">${h2(t.reg)}</td><td class="n">${h2(t.ot)}</td><td class="n">${h2(t.tr)}</td><td class="n">${h2(t.sr)}</td><td class="n">${h2(t.total)}</td></tr></tfoot></table>
     ${q.notes?`<p><b>Notes:</b> ${esc(q.notes)}</p>`:''}<script>window.onload=()=>setTimeout(()=>window.print(),200)<\/script></body></html>`);w.document.close()}}
  return {view,open,startFor,setJobs:f=>{jobsFn=f},reset:()=>{cur=null;pending=[];pendingPrints=[]},NOTE,_state:()=>({cur,st})};

@@ -197,3 +197,15 @@ tr.r-recal, .crd.r-recal{box-shadow:inset 4px 0 0 #c62828}
 .eqstate{margin-left:auto;align-self:center}.eqstate.saving,.eqstate.dirty{color:#8a5a00}.eqstate.saved{color:#1d6b33}.eqstate.error{color:#c62828}
 .pchk h3{margin:.6rem 0 .2rem}.pcov{margin:.3rem 0 .3rem 1.1rem;padding:0}.eqt tr.added td{background:#eaf6ec}
 #jobest .line{border-top:1px solid #e3e8ef;padding:.4rem 0}
+/* tag names under estimate lines */
+.eqt tr.tagrow td{padding:.1rem .5rem .6rem 1.6rem;background:#f6f9fd;border-top:0}.eqt tr.tagrow .tgh{margin:.1rem 0 .3rem}
+.tgs{display:flex;flex-wrap:wrap;gap:.35rem .4rem;align-items:center}
+.tg{display:inline-flex;align-items:center;gap:.25rem;background:#fff;border:1px solid #c9d8ea;border-radius:8px;padding:.1rem .3rem}
+.tg.u{border-color:#e0a030;background:#fff8e8}.tg input{border:0;background:transparent;padding:.15rem .1rem;font:inherit;width:auto;min-width:3.5rem}
+.eqt .tg input{width:auto;min-width:3.5rem}.tg .tg_p{font-size:.72rem;color:#5a6573;font-style:normal;white-space:nowrap}
+.tg .tg_f{font-size:.62rem;background:#e0a030;color:#222;border-radius:6px;padding:0 .3rem;text-transform:uppercase}
+.tg .tg_x{background:none;color:#8a2020;border:0;padding:0 .2rem;font-size:1.1rem;line-height:1;min-width:0;cursor:pointer}
+.tg.add{border-style:dashed}.tg.add input{min-width:5rem}
+.lnk{background:none;border:0;color:#2a62a8;padding:0;margin:.15rem 0 0;font-size:.78rem;text-decoration:underline;cursor:pointer;display:block;min-width:0}
+.pcatt{display:inline-block;margin-left:.4rem}.pcatt select{max-width:11rem;font-size:.8rem}
+@media (max-width:900px){.eqt tr.tagrow{margin-top:-10px;border-radius:0 0 12px 12px;background:#f6f9fd}.eqt tr.tagrow td{display:block;padding:.1rem 0 .4rem}.eqt tr.tagrow td::before{display:none}}
