@@ -193,3 +193,7 @@ tr.r-recal, .crd.r-recal{box-shadow:inset 4px 0 0 #c62828}
 .eqt input{width:100%;min-width:4.5rem;box-sizing:border-box}.eqt .e_task{min-width:14rem}
 .eqt tr.flagged td{background:#fffaf0}.eqt tfoot td{border-top:2px solid #8aa0bd}
 @media (max-width:900px){.eqt td[data-l=Task],.eqt td[data-l=Match]{display:block}.eqt td[data-l=Task]::before,.eqt td[data-l=Match]::before{display:block;margin-bottom:2px}}
+.pill.gray,.pill:not(.red):not(.green):not(.amber){background:#5a6573}
+.eqstate{margin-left:auto;align-self:center}.eqstate.saving,.eqstate.dirty{color:#8a5a00}.eqstate.saved{color:#1d6b33}.eqstate.error{color:#c62828}
+.pchk h3{margin:.6rem 0 .2rem}.pcov{margin:.3rem 0 .3rem 1.1rem;padding:0}.eqt tr.added td{background:#eaf6ec}
+#jobest .line{border-top:1px solid #e3e8ef;padding:.4rem 0}

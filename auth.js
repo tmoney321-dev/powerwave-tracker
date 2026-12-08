@@ -116,7 +116,8 @@ const Auth=(()=>{
   async replaceSheet(file,path,dropped,rows){const {data,error}=await sb.rpc('estimate_replace_sheet',{p_file:file,p_path:path,p_dropped:dropped,p_rows:rows});throwIf(error);return data},
   async upload(path,file,type){const {error}=await sb.storage.from('estimates').upload(path,file,{contentType:type||file.type||'application/octet-stream',upsert:false});throwIf(error)},
   async fileUrl(path){const {data,error}=await sb.storage.from('estimates').createSignedUrl(path,600);throwIf(error);return data.signedUrl},
-  async list(){const {data,error}=await sb.from('estimates').select('id,name,job_name,status,author_name,created_at,updated_at,totals').order('updated_at',{ascending:false}).limit(500);throwIf(error);return data||[]},
+  async list(){const {data,error}=await sb.from('estimates').select('id,name,job_name,status,author_name,last_edited_name,created_at,updated_at,totals').order('updated_at',{ascending:false}).limit(500);throwIf(error);return data||[]},
+  async forJob(job){const {data,error}=await sb.from('estimates').select('id,name,status,last_edited_name,updated_at,totals').eq('job_name',job).order('updated_at',{ascending:false}).limit(50);throwIf(error);return data||[]},
   async get(id){const {data,error}=await sb.from('estimates').select('*').eq('id',id).maybeSingle();throwIf(error);return data},
   async save(row){const {id,...r}=row;if(id){const {data,error}=await sb.from('estimates').update(r).eq('id',id).select('id').single();throwIf(error);return data.id}
    const {data,error}=await sb.from('estimates').insert({...r,author_name:name||email||''}).select('id').single();throwIf(error);return data.id},

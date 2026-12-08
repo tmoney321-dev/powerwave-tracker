@@ -319,7 +319,7 @@ const Intake=(typeof window==='undefined')?null:(()=>{
   function draw(){const ready=items.filter(i=>i.status!=='look'),look=items.filter(i=>i.status==='look');
    if(!items.length){pv.innerHTML='';drawLooks();return}
    pv.innerHTML=`<h3>Preview (${items.length} file${items.length===1?'':'s'})</h3>
-    ${ready.map(it=>`<div class="icard ${it.skip?'skip':''}" data-id="${it.id}"><div class="ihead"><b>${esc(it.name)}</b><span class="pill">${KIND[it.kind]}</span>${it.status==='dup'?'<span class="pill amber">already done</span>':''}
+    ${ready.map(it=>`<div class="icard ${it.skip?'skip':''}" data-id="${it.id}"><div class="ihead"><b>${esc(it.name)}</b><span class="pill gray">${KIND[it.kind]}</span>${it.status==='dup'?'<span class="pill amber">already done</span>':''}
       <label class="iskip"><input type="checkbox" class="isk" ${it.skip?'checked':''}> Skip</label></div>
      ${it.kind==='hours'?`<p class="s">${esc(it.parsed.format)}${it.parsed.project?' · job on sheet: '+esc(it.parsed.project):''}. Will add <b class="hsum">${it.hoursSummary().n} row(s), ${Math.round(it.hoursSummary().h*100)/100} hours</b> to HR hours.</p>
        ${it.parsed.dropped.length?`<p class="s ok">Removed and never saved: ${esc(it.parsed.dropped.join(', '))}</p>`:''}
@@ -382,5 +382,5 @@ const Intake=(typeof window==='undefined')?null:(()=>{
     ${recent.length?`<details class="fold"><summary>Intake log (latest ${recent.length})</summary><div class="tw"><table><thead><tr><th>When</th><th>Who</th><th>File</th><th>Result</th><th>Summary</th></tr></thead><tbody>${recent.map(x=>`<tr><td data-l="When">${esc(new Date(x.created_at).toLocaleString('en-US',{dateStyle:'short',timeStyle:'short'}))}</td><td data-l="Who">${esc(x.user_name)}</td><td data-l="File">${esc(x.file_name)}</td><td data-l="Result">${esc(x.result.replace('_',' '))}</td><td data-l="Summary" class="s">${esc(x.summary)}</td></tr>`).join('')}</tbody></table></div></details>`:''}`;
    looks.querySelectorAll('.ires').forEach(b=>b.onclick=async()=>{try{await Auth.intake.resolve(b.closest('tr').dataset.id);drawLooks()}catch(e){toastI('Failed: '+e.message)}})}
   draw();return {add}}
- return {mount,overlay,applyRows,analyze,pdfText,xlsx}
+ return {mount,overlay,applyRows,analyze,pdfText,xlsx,pdfjs}
 })();

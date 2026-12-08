@@ -303,6 +303,15 @@ function openUnit(e){const d=dueInfo(e);openPanel(descOf(e)||(e.Unit+' · '+e.Mo
  ${e['Cert note']?`<p class="me-cert-note">${esc(e['Cert note'])}</p>`:''}
  ${kv(e,['Certs','Notes'])}${e.Notes?`<h3>Notes</h3><p class="note">${linkOrders(e.Notes)}</p>`:''}${(e.Certs||[]).length?`<h3>Cert file(s)</h3>${e.Certs.map(p=>`<span class="path">${esc(p)}</span>`).join('')}`:'<p class="s">No cert file found.</p>'}`,'unit='+encodeURIComponent(e.Unit+'|'+e.Serial))}
 const openRow=(title,r)=>openPanel(title,kv(r));
+/* Estimates for this job: admins only (hidden here, and RLS on public.estimates allows only role admin). */
+async function jobEst(name){const el=document.getElementById('jobest');if(!el||!Auth.isAdmin||!Auth.live||!Auth.est||name==='Unassigned')return;
+ let L=[];try{L=await Auth.est.forJob(name)}catch(e){el.innerHTML='';return}
+ el.innerHTML=`<h3>Estimates (${L.length}) <span class="s">admins only</span></h3>${L.map(q=>`<div class="line"><div class="lt"><b>${esc(q.name)}</b> ${q.status==='final'?pill('final','green'):''} <span class="s">${n2((q.totals||{}).total||0)} hours</span></div>
+  <div class="lm">Last edited by ${esc(q.last_edited_name||'')}, ${esc(fmtT(q.updated_at))}</div><div class="row"><button type="button" class="sec sm je_open" data-id="${q.id}">Open estimate</button></div></div>`).join('')||'<p class="s">No estimates for this job yet.</p>'}
+  <div class="row"><button type="button" class="sec sm" id="je_new">New estimate for this job</button></div>`;
+ const go=async f=>{try{await f();closePanel();tab='estimates';location.hash='estimates';render()}catch(e){toast('Failed: '+e.message)}};
+ el.querySelectorAll('.je_open').forEach(b=>b.onclick=()=>go(()=>Estimates.open(b.dataset.id)));
+ el.querySelector('#je_new').onclick=()=>go(async()=>Estimates.startFor(name))}
 function openJob(j){
  if(!j){toast('No job');return}
  const name=j.Job||'';
@@ -325,10 +334,10 @@ function openJob(j){
  const pw=j['Powerwave equipment']||[];
  const pwHtml=pw.length?`<h3>Powerwave-owned equipment on this job</h3>${pw.map(e=>`<div class="line"><div class="lt"><b>${esc(descOf(e)||e.Model||'')}</b> ${pill(statusLabel(e),statusTone(e))}</div>
   <div class="lm">${[idLine(e),e.Holder&&who(e.Holder)].filter(Boolean).join(' · ')}</div></div>`).join('')}`:'';
- const html=`${Auth.isAdmin?'<div id="jobcost"><p class="s">Loading job cost…</p></div>':''}${kv(hdr)}
+ const html=`${Auth.isAdmin?'<div id="jobcost"><p class="s">Loading job cost…</p></div><div id="jobest"></div>':''}${kv(hdr)}
   <h3>Orders (${orders.length})</h3>${ordHtml}${pwHtml}`;
  openPanel(name==='Unassigned'?'Unassigned orders':('Job · '+name),html,'job='+encodeURIComponent(name));
- if(Auth.isAdmin)jobCost(j);
+ if(Auth.isAdmin){jobCost(j);jobEst(name)}
 }
 
 const n2=v=>(Math.round((+v||0)*100)/100).toString();
@@ -517,7 +526,7 @@ const groupOrders=(title,L)=>{const nos=[...new Set(L.map(r=>r.Order))].map(n=>O
  openPanel(title,`<p class="s">${nos.length} orders · tap one for detail</p>${nos.map(x=>`<div class="line"><div class="lt">${oLink(x.no)} <span class="s">${fD(x.date)}</span> <b style="float:right">${usd(x.total)}</b></div><div class="lm">${esc(x.who)} · ${esc(x.where)}</div></div>`).join('')}`)};
 
 const V={
- estimates(){if(!Auth.isAdmin){app.innerHTML='<p class="warn">Admins only.</p>';return}const d=document.createElement('div');d.className='hd';d.innerHTML='<h1>Estimates</h1><span class="s">Hours only quotes</span>';app.append(d);
+ estimates(){if(!Auth.isAdmin){app.innerHTML='<p class="warn">Admins only.</p>';return}const d=document.createElement('div');d.className='hd';d.innerHTML='<h1>Estimates</h1><span class="s">Hours only estimates</span>';app.append(d);
   Estimates.setJobs(()=>[...new Set(((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job).filter(j=>j&&j!=='Unassigned'))].sort());Estimates.view(app)},
  rentals(){head('Live Rentals');
   const on=R.filter(isOn),now=TODAY(),yr=String(now.getFullYear()),ym=yr+'-'+String(now.getMonth()+1).padStart(2,'0');

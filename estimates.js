@@ -83,7 +83,79 @@ const EstCore=(()=>{
     out[name]=method===0?data:await inflateRaw(data)}p+=46+fl+xl+cl}return out}
  async function docxText(buf){const files=await zipEntry(buf,/^word\/(document|header\d*|footer\d*)\.xml$/);const xml=Object.keys(files).sort((a,b)=>a.includes('document')?-1:1).map(k=>new TextDecoder().decode(files[k])).join('\n');
   return xml.replace(/<w:tab\/>/g,'\t').replace(/<\/w:p>/g,'\n').replace(/<w:br[^>]*\/>/g,'\n').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'")}
- return {parseScope,qtyOf,parseMaster,matchStd,fill,totals,lineTotal,docxText,toks,noDollars,r2};
+ /* ---------- prints check: find equipment on prints (one-lines, three-lines, elevations, schedules) ---------- */
+ const TAGRX=s=>new RegExp(s,'gi');
+ const PCAT=[
+  {cat:'breaker',label:'Breakers',words:['breaker'],tags:[TAGRX('\\b52-?(?:[A-Z]{1,3}\\d{0,3}|\\d{1,4}[A-Z]?)\\b'),TAGRX('\\b(?:CB|MCCB|ACB|VCB|BKR|BRKR)[- ]?\\d{1,4}[A-Z]?\\b')],
+   ment:/\b(circuit breakers?|breakers?|mccb|acb|vcb|bkr)\b/gi},
+  {cat:'transformer',label:'Transformers',words:['transformer','ttr'],tags:[TAGRX('\\b(?:TX|XFMR|XFR|TR)[- ]?\\d{1,3}[A-Z]?\\b'),TAGRX('\\bT-\\d{1,3}[A-Z]?\\b')],
+   ment:/\b(transformers?|xfmrs?|\d+(?:\.\d+)?\s?(?:kva|mva))\b/gi},
+  {cat:'switchgear',label:'Switchgear and switchboards',words:['switchgear','switchboard'],tags:[TAGRX('\\b(?:SWGR|SWG|SWBD|SB)[- ]?\\d{1,3}[A-Z]?\\b')],ment:/\b(switchgear|switchboards?|swgr|swbd)\b/gi},
+  {cat:'mcc',label:'MCCs',words:['mcc'],tags:[TAGRX('\\bMCC[- ]?\\d{1,3}[A-Z]?\\b')],ment:/\b(mccs?|motor control centers?)\b/gi},
+  {cat:'panelboard',label:'Panelboards',words:['panelboard','panel'],tags:[TAGRX('\\b(?:PNL|LP|PP|DP|RP|HP)-\\d{1,3}[A-Z]?\\b'),TAGRX('\\bPANEL\\s+[A-Z]{0,2}-?\\d{1,3}[A-Z]?\\b')],ment:/\b(panelboards?|lighting panel|power panel)\b/gi},
+  {cat:'disconnect',label:'Disconnects and fused switches',words:['disconnect','switch'],tags:[TAGRX('\\b(?:DS|DISC|FDS|NFDS|SW)-\\d{1,3}[A-Z]?\\b')],ment:/\b(disconnects?|disconnect switch(?:es)?|fused switch(?:es)?|non-?fused|load break switch(?:es)?|lbs)\b/gi},
+  {cat:'fuse',label:'Fuses',words:['fuse'],tags:[TAGRX('\\bFU-?\\d{1,3}[A-Z]?\\b')],ment:/\b(fuses?|fused)\b/gi},
+  {cat:'relay',label:'Protective relays',words:['relay'],tags:[TAGRX('\\bSEL-?\\d{3,4}[A-Z]?\\b'),TAGRX('\\b(?:GE\\s?(?:MULTILIN\\s?)?)(?:SR\\s?)?(?:7[56]0|469|489|845|850|869|889|[DFGLT][369]0)\\b'),TAGRX('\\bBE1-?[A-Z0-9]{2,5}\\b'),TAGRX('\\bRE[FMTCL]\\s?6[1-3]\\d\\b'),TAGRX('\\b(?:MULTILIN|SR)\\s?(?:7[56]0|469|489|845|850|869|889)\\b')],
+   ment:/\b(relays?|50\/51[NG]?|51[NG]|87[TBLGM]|81[OU]|59N|27\/59|67N?)\b/gi,ansi:/\b(50\/51[NG]?|50[NG]?|51[NGV]?|87[TBLGM]?|81[OU]?|27|59[NG]?|67N?|46|49|86|25|32|47|21|50BF)\b/g,countPerPage:true},
+  {cat:'ct',label:'Current transformers (CTs)',words:['ct','current transformer'],tags:[TAGRX('\\bCTs?-\\d{1,3}[A-Z]?\\b')],ment:/\b(cts?|current transformers?|\d{2,5}\s?[:\/]\s?5\s?a?\b)/gi,ratio:/\b\d{2,5}\s?:\s?5\s?A?\b|\b\d{2,5}\/5\s?A\b/gi,countPerPage:true},
+  {cat:'pt',label:'Potential transformers (PTs and VTs)',words:['pt','vt','potential transformer','voltage transformer'],tags:[TAGRX('\\b(?:PT|VT)s?-\\d{1,3}[A-Z]?\\b')],ment:/\b(pts?|vts?|potential transformers?|voltage transformers?)\b/gi,ratio:/\b\d{3,6}\s?:\s?(?:120|115|69|67)\s?V?\b/gi,countPerPage:true},
+  {cat:'cable',label:'Cables and feeders',words:['cable','feeder','vlf'],tags:[TAGRX('\\b(?:FDR|FEEDER)\\s?-?\\s?\\d{1,3}[A-Z]?\\b'),TAGRX('\\b(?:C|CBL)-\\d{1,3}[A-Z]?\\b')],ment:/\b(mv cable|\d+\s?kv cable|cables?|feeders?|kcmil|\d\/0\s?awg)\b/gi},
+  {cat:'ground',label:'Ground grid and grounding',words:['ground','grounding'],tags:[],ment:/\b(ground grid|grounding electrode|ground rods?|grounding grid|gnd grid|ground bus)\b/gi,site:true},
+  {cat:'battery',label:'Batteries and chargers',words:['battery','charger'],tags:[TAGRX('\\bBATT?-?\\d{1,2}\\b'),TAGRX('\\bBC-\\d{1,2}\\b')],ment:/\b(batter(?:y|ies)|battery chargers?|chargers?|125\s?vdc)\b/gi},
+  {cat:'ups',label:'UPS',words:['ups'],tags:[TAGRX('\\bUPS[- ]?\\d{1,2}[A-Z]?\\b')],ment:/\b(ups|uninterruptible)\b/g},
+  {cat:'ats',label:'Automatic transfer switches (ATS)',words:['ats','transfer'],tags:[TAGRX('\\bATS[- ]?\\d{1,2}[A-Z]?\\b')],ment:/\b(ats|transfer switch(?:es)?)\b/gi},
+  {cat:'generator',label:'Generators',words:['generator'],tags:[TAGRX('\\b(?:GEN|EG)-?\\d{1,2}\\b')],ment:/\b(generators?|genset)\b/gi},
+  {cat:'arrester',label:'Surge arresters',words:['arrester','surge'],tags:[TAGRX('\\b(?:SA|LA)-\\d{1,2}\\b')],ment:/\b(surge arresters?|lightning arresters?|arresters?|tvss|spd)\b/gi},
+  {cat:'capacitor',label:'Capacitors',words:['capacitor'],tags:[TAGRX('\\bCAP-?\\d{1,2}\\b')],ment:/\b(capacitor banks?|capacitors?|kvar)\b/gi},
+  {cat:'meter',label:'Meters',words:['meter','metering'],tags:[TAGRX('\\b(?:PM|MTR)-\\d{1,2}\\b')],ment:/\b(meters?|metering|power meter|revenue meter)\b/gi},
+  {cat:'busduct',label:'Bus duct',words:['bus duct','busway','bus'],tags:[],ment:/\b(bus ?duct|busway)\b/gi}];
+ const normTag=t=>String(t).toUpperCase().replace(/\s+/g,'').replace(/^(?:XFMR|XFR|TR|T)-?(?=\d)/,'TX-').replace(/^52-?(?=[A-Z0-9])/,'52-').replace(/^(52|CB|MCCB|ACB|VCB|BKR|BRKR|TX|XFMR|XFR|TR|SWGR|SWG|SWBD|SB|MCC|DS|DISC|FDS|NFDS|SW|FU|CT|CTS|PT|VT|FDR|FEEDER|CBL|BAT|BATT|BC|UPS|ATS|GEN|EG|SA|LA|CAP|PM|MTR|SEL)-?0*(?=\d)/,'$1-');
+ function parsePrints(pages){/* pages: [{page:1, text:'...', file:'name'}] */
+  const R={};const pageKey=p=>(p.file?p.file+' p':'p')+p.page;
+  for(const p of pages){const T=String(p.text||'').replace(/[–—]/g,'-');
+   for(const c of PCAT){const it=R[c.cat]||(R[c.cat]={cat:c.cat,label:c.label,tags:{},pages:new Set(),perPage:{},ansi:new Set(),mentions:0});
+    let hit=false;
+    for(const rx of c.tags){rx.lastIndex=0;let m;while((m=rx.exec(T))){const t=normTag(m[0]);
+      if(c.cat==='relay'){it.perPage[pageKey(p)]=(it.perPage[pageKey(p)]||0)+1}else{(it.tags[t]=it.tags[t]||new Set()).add(pageKey(p))}hit=true}}
+    if(c.ratio){c.ratio.lastIndex=0;const n=(T.match(c.ratio)||[]).length;if(n){it.perPage[pageKey(p)]=Math.max(it.perPage[pageKey(p)]||0,n);hit=true}}
+    c.ment.lastIndex=0;const mm=T.match(c.ment)||[];if(mm.length){it.mentions+=mm.length;hit=true}
+    if(c.ansi&&/relay|device|ansi|sel|multilin|protect/i.test(T)){c.ansi.lastIndex=0;(T.match(c.ansi)||[]).forEach(a=>it.ansi.add(a))}
+    if(hit)it.pages.add(pageKey(p))}}
+  const out=[];
+  for(const c of PCAT){const it=R[c.cat];if(!it||!it.pages.size)continue;
+   const tagList=Object.keys(it.tags).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+   let count=null,basis='';
+   if(c.site){count=1;basis='site'}
+   else if(tagList.length){count=tagList.length;basis='tags'}
+   else if(Object.keys(it.perPage).length){count=Math.max(...Object.values(it.perPage));basis=c.cat==='relay'?'relay models on one sheet':'ratings on one sheet'}
+   if(c.cat==='relay'&&tagList.length===0&&!Object.keys(it.perPage).length&&!it.mentions&&!it.ansi.size)continue;
+   if(count==null&&it.mentions<1)continue;
+   out.push({cat:c.cat,label:c.label,count,basis,tags:tagList.slice(0,60),tagPages:Object.fromEntries(tagList.slice(0,60).map(t=>[t,[...it.tags[t]]])),pages:[...it.pages].slice(0,40),ansi:[...it.ansi].slice(0,20),mentions:it.mentions})}
+  return out}
+ const catOf=c=>PCAT.find(x=>x.cat===c);
+ function lineHasCat(text,cat){const c=catOf(cat);if(!c)return false;if(cat==='transformer')text=String(text||'').replace(/\b(current|potential|voltage|instrument)\s+transformers?\b|\((cts?|pts?|vts?)[^)]*\)/gi,' ');const T=new Set(toks(text));const low=' '+String(text||'').toLowerCase()+' ';
+  return c.words.some(w=>w.includes(' ')?low.includes(' '+w+' ')||low.includes(w):T.has(w))}
+ const scopeCats=text=>text?PCAT.filter(c=>lineHasCat(text,c.cat)).map(c=>c.cat):[];
+ function comparePrints(items,lines,scopeCatsList,ignored){const SC=new Set(scopeCatsList||[]);const ig=new Set(ignored||[]);const res={misses:[],covered:[],ignored:[]};
+  for(const it of items){const L=(lines||[]).filter(l=>lineHasCat(l.task+' '+(l.source||''),it.cat));const qty=L.reduce((s,l)=>s+(+l.qty||0),0);
+   const inScope=SC.has(it.cat);
+   const row={...it,quoteQty:qty,lines:L.map(l=>l.task).slice(0,4),inScope};
+   if(ig.has(it.cat)){res.ignored.push(row);continue}
+   if(!L.length){row.why=inScope?'on the prints and in the scope text, but no estimate line':'on the prints, no estimate line';res.misses.push(row)}
+   else if(it.count!=null&&!/site/.test(it.basis)&&it.count>qty){row.why=`prints show ${it.count}, estimate has ${qty}`;res.misses.push(row)}
+   else res.covered.push(row)}
+  return res}
+ function stdForCat(cat,label,std){const m=matchStd(label,std);if(m.std)return {std:m.std};
+  const c=catOf(cat);if(!c)return {none:true};const rows=(std||[]).filter(s=>lineHasCat(s.task+' '+(s.keywords||[]).join(' '),cat));
+  if(rows.length===1)return {std:rows[0]};if(rows.length>1)return {ambiguous:rows.map(r=>r.task)};return {none:true}}
+ function lineFromPrint(row,std){const add=row.count==null?1:Math.max(1,row.count-(row.quoteQty||0));
+  const l={task:row.label+(row.tags&&row.tags.length&&row.tags.length<=8?' ('+row.tags.join(', ')+')':''),source:'from prints: '+row.pages.slice(0,6).join(', '),qty:add,unit:'each',per:{reg:null,ot:null,tr:null,sr:null},std:null,match:'manual',flag:row.count==null?'count not clear on prints, set to 1':''};
+  if(catOf(row.cat)&&catOf(row.cat).site)l.unit='site';
+  const m=stdForCat(row.cat,row.label,std);
+  if(m.std){l.per={reg:+m.std.regular_hours||0,ot:+m.std.overtime_hours||0,tr:+m.std.travel_hours||0,sr:+m.std.setup_report_hours||0};l.std={id:m.std.id||'',task:m.std.task,unit:m.std.unit||'each'};l.unit=m.std.unit||l.unit;l.match='standard'}
+  else l.flag=[l.flag,m.ambiguous?'no standard hours (more than one match: '+m.ambiguous.slice(0,3).join(', ')+')':'no standard hours match, enter by hand'].filter(Boolean).join('; ');
+  return l}
+ return {parseScope,qtyOf,parseMaster,matchStd,fill,totals,lineTotal,docxText,toks,noDollars,r2,parsePrints,comparePrints,lineFromPrint,lineHasCat,scopeCats,PCAT};
 })();
 if(typeof module!=='undefined')module.exports=EstCore;
 
@@ -94,39 +166,84 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
  const ts=()=>new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d+Z$/,'Z');const safe=n=>String(n||'file').replace(/[^A-Za-z0-9._-]+/g,'_').slice(-80);
  const ext=n=>((/\.([a-z0-9]+)$/i.exec(n||'')||[])[1]||'').toLowerCase();
  const dCT=t=>t?new Date(t).toLocaleDateString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric'}):'';
- const NOTE='Upload your master hours sheet here so quotes fill in hours automatically. Rates and dollars can be added later.';
- let sheet=null,std=[],cur=null,pending=[],jobsFn=()=>[];
+ const tCT=t=>t?new Date(t).toLocaleString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' CT':'';
+ const NOTE='Upload your master hours sheet here so estimates fill in hours automatically. Rates and dollars can be added later.';
+ const PHONE=()=>matchMedia('(max-width:760px)').matches||(navigator.deviceMemory&&navigator.deviceMemory<=4);
+ const LIM=()=>PHONE()?{pages:25,ocr:4,px:2000}:{pages:60,ocr:12,px:2600};
+ let sheet=null,std=[],cur=null,pending=[],pendingPrints=[],jobsFn=()=>[],filter='',scopeText='';
+ let st={s:'idle',at:null,msg:''},timer=null,saving=false,again=false,boxRef=null,progress='';
  async function fileText(f){const e=ext(f.name),buf=await f.arrayBuffer();
-  if(e==='txt'||e==='csv'&&false)return new TextDecoder().decode(buf);
+  if(e==='txt')return new TextDecoder().decode(buf);
   if(e==='pdf'){const t=await Intake.pdfText(buf);if(t.replace(/\s/g,'').length<40)throw new Error('no text in this PDF (scan or image); add lines by hand');return t}
   if(e==='docx')return E.docxText(buf);
   if(['xlsx','xls','csv'].includes(e)){const X=await Intake.xlsx();const wb=e==='csv'?X.read(new TextDecoder().decode(buf),{type:'string'}):X.read(buf,{type:'array'});
    return wb.SheetNames.map(n=>X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:''}).map(r=>r.filter(c=>String(c).trim()).join(' ')).join('\n')).join('\n')}
   throw new Error('unsupported type (use pdf, docx, xlsx, csv or txt)')}
+ /* ---------- prints reading: pdf text layer first, OCR (tesseract.js, self hosted) for scans and images ---------- */
+ let TW=null;const abs=p=>new URL(p,location.href).href;
+ const loadScript=src=>new Promise((ok,no)=>{if(window.Tesseract)return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('could not load the OCR reader'));document.head.append(s)});
+ async function ocrWorker(){if(TW)return TW;await loadScript(abs('vendor/tesseract/tesseract.min.js'));
+  TW=await Tesseract.createWorker('eng',1,{workerPath:abs('vendor/tesseract/worker.min.js'),corePath:abs('vendor/tesseract/core'),langPath:abs('vendor/tesseract/lang'),workerBlobURL:false,gzip:true});
+  await TW.setParameters({tessedit_pageseg_mode:'11',preserve_interword_spaces:'1',user_defined_dpi:'200'});return TW}
+ async function ocrEnd(){if(TW){try{await TW.terminate()}catch(e){}TW=null}}
+ async function ocrCanvas(cv){const w=await ocrWorker();const r=await w.recognize(cv);return (r&&r.data&&r.data.text)||''}
+ const fitCanvas=(w,h,max)=>{const k=Math.min(1,max/Math.max(w,h));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));return [c,k]};
+ async function readPrint(f,prog,budget){const e=ext(f.name),L=LIM(),out={name:f.name.slice(0,200),pages:[],ocr:[],skipped:[],note:''};const tag=f.name.replace(/\.[a-z0-9]+$/i,'').slice(0,40);
+  if(e==='pdf'){const P=await Intake.pdfjs();const doc=await P.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false,disableFontFace:true}).promise;
+   const n=Math.min(doc.numPages,L.pages);if(doc.numPages>n)out.note=`Read the first ${n} of ${doc.numPages} pages.`;
+   for(let i=1;i<=n;i++){prog(`${f.name}: page ${i} of ${n}, reading text`);const pg=await doc.getPage(i);const tc=await pg.getTextContent();const rows={};
+    tc.items.forEach(t=>{const y=Math.round(t.transform[5]/3);(rows[y]=rows[y]||[]).push(t)});
+    let text=Object.keys(rows).sort((a,b)=>b-a).map(y=>rows[y].sort((a,b)=>a.transform[4]-b.transform[4]).map(t=>t.str).join('  ')).join('\n');
+    if(text.replace(/\s/g,'').length<40){if(budget.ocr>0){budget.ocr--;prog(`${f.name}: page ${i} of ${n}, no text layer, running OCR (slow)`);
+      const vp=pg.getViewport({scale:1});const sc=Math.min(4,L.px/Math.max(vp.width,vp.height));const v2=pg.getViewport({scale:sc});const [cv]=fitCanvas(v2.width,v2.height,L.px);
+      await pg.render({canvasContext:cv.getContext('2d'),viewport:pg.getViewport({scale:sc*Math.min(1,cv.width/v2.width)})}).promise;text=await ocrCanvas(cv);out.ocr.push(i);cv.width=cv.height=1}
+     else out.skipped.push(i)}
+    out.pages.push({page:i,text,file:tag});pg.cleanup()}
+   await doc.destroy()}
+  else if(['png','jpg','jpeg','webp'].includes(e)){if(budget.ocr<=0){out.skipped.push(1);return out}budget.ocr--;prog(`${f.name}: running OCR (slow)`);
+   const bm=await createImageBitmap(f);const [cv]=fitCanvas(bm.width,bm.height,L.px);cv.getContext('2d').drawImage(bm,0,0,cv.width,cv.height);bm.close&&bm.close();
+   out.pages.push({page:1,text:await ocrCanvas(cv),file:tag});out.ocr.push(1);cv.width=cv.height=1}
+  else throw new Error('use PDF, PNG, JPG or WEBP prints');
+  return out}
+ function mergeItems(files){const M={};
+  for(const f of files)for(const it of (f.items||[])){const m=M[it.cat]||(M[it.cat]={...it,tags:[],tagPages:{},pages:[],ansi:[],count:null,basis:it.basis,mentions:0});
+   (it.tags||[]).forEach(t=>{if(!m.tagPages[t]){m.tagPages[t]=[];m.tags.push(t)}m.tagPages[t].push(...((it.tagPages||{})[t]||[]))});
+   m.pages=[...new Set([...m.pages,...(it.pages||[])])];m.ansi=[...new Set([...m.ansi,...(it.ansi||[])])];m.mentions+=it.mentions||0;
+   if(it.basis==='tags'||m.tags.length){m.count=m.tags.length;m.basis='tags'}else if(it.count!=null)m.count=Math.max(m.count||0,it.count)}
+  return Object.values(M).sort((a,b)=>E.PCAT.findIndex(c=>c.cat===a.cat)-E.PCAT.findIndex(c=>c.cat===b.cat))}
  const blankLine=()=>({id:Math.random().toString(36).slice(2),task:'',source:'added by hand',qty:1,unit:'each',per:{reg:null,ot:null,tr:null,sr:null},std:null,match:'manual',flag:''});
- function newQuote(){return {id:null,name:'',job_name:'',status:'draft',notes:'',lines:[],scope_files:[],standard_sheet_id:sheet&&sheet.id||null}}
- async function view(app){app.insertAdjacentHTML('beforeend',`<div class="estnote">${esc(NOTE)}</div><div class="estbox"><p class="s">Loading…</p></div>`);const box=app.querySelector('.estbox');
+ function newEst(job){return {id:null,name:'',job_name:job||'',status:'draft',notes:'',lines:[],scope_files:[],prints_check:{},standard_sheet_id:sheet&&sheet.id||null}}
+ async function loadSheet(){sheet=await Auth.est.sheet();std=sheet?await Auth.est.std(sheet.id):[]}
+ async function view(app){app.insertAdjacentHTML('beforeend',`<div class="estnote">${esc(NOTE)}</div><div class="estbox"><p class="s">Loading…</p></div>`);const box=app.querySelector('.estbox');boxRef=box;
   if(!Auth.live){box.innerHTML='<p class="warn">Needs the live site (Supabase).</p>';return}
-  try{sheet=await Auth.est.sheet();std=sheet?await Auth.est.std(sheet.id):[]}catch(e){box.innerHTML=`<p class="warn">Could not load estimates: ${esc(e.message)}</p>`;return}
+  try{await loadSheet()}catch(e){box.innerHTML=`<p class="warn">Could not load estimates: ${esc(e.message)}</p>`;return}
   cur?editor(box):list(box)}
+ const prep=q=>{q.lines=(q.lines||[]).map(l=>({id:Math.random().toString(36).slice(2),...l}));q.prints_check=q.prints_check||{};return q};
+ async function open(id){cur=prep(await Auth.est.get(id));pending=[];pendingPrints=[];scopeText='';st={s:'saved',at:cur.updated_at,msg:''}}
+ function startFor(job){cur=newEst(job);pending=[];pendingPrints=[];scopeText='';st={s:'idle',at:null,msg:''}}
  /* ---------- list + master sheet ---------- */
  async function list(box){let Q=[];try{Q=await Auth.est.list()}catch(e){say('Failed: '+e.message)}
-  box.innerHTML=`<div class="hr-tools"><button type="button" id="es_new">New quote</button></div>
-   <h2>Quotes (${Q.length})</h2>${Q.length?`<div class="tw"><table><thead><tr><th>Quote</th><th>Job</th><th>Author</th><th>Date</th><th>Total hours</th><th></th></tr></thead><tbody>${Q.map(q=>`<tr data-id="${q.id}"><td data-l="Quote"><b>${esc(q.name)}</b>${q.status==='final'?' <span class="pill green">final</span>':''}</td><td data-l="Job">${esc(q.job_name||'none')}</td><td data-l="Author">${esc(q.author_name)}</td><td data-l="Date">${esc(dCT(q.updated_at))}</td><td data-l="Total hours"><b>${h2((q.totals||{}).total||0)}</b></td><td><span class="row"><button type="button" class="sec sm es_open">Open</button><button type="button" class="sec sm danger es_del">Delete</button></span></td></tr>`).join('')}</tbody></table></div>`:'<p class="s">No quotes yet.</p>'}
+  box.innerHTML=`<div class="hr-tools"><button type="button" id="es_new">New estimate</button></div>
+   <h2>Estimate list (${Q.length})</h2>${Q.length?`<label class="fl q"><span>Search by estimate name or job</span><input id="es_q" type="search" value="${esc(filter)}" placeholder="Type a job or estimate name"></label>
+   <div class="tw"><table class="estlist"><thead><tr><th>Estimate</th><th>Job</th><th>Created by</th><th>Last edited</th><th>Total hours</th><th></th></tr></thead><tbody></tbody></table></div><p class="s" id="es_none" hidden>No estimates match that search.</p>`:'<p class="s">No estimates yet.</p>'}
    <h2>Master hours sheet</h2><div id="es_sheet"></div>`;
-  box.querySelector('#es_new').onclick=()=>{cur=newQuote();pending=[];editor(box)};
-  box.querySelectorAll('tr[data-id]').forEach(tr=>{tr.querySelector('.es_open').onclick=async()=>{try{cur=await Auth.est.get(tr.dataset.id);cur.lines=(cur.lines||[]).map(l=>({id:Math.random().toString(36).slice(2),...l}));pending=[];editor(box)}catch(e){say('Failed: '+e.message)}};
-   tr.querySelector('.es_del').onclick=async()=>{if(!confirm('Delete this quote?'))return;try{await Auth.est.del(tr.dataset.id);list(box)}catch(e){say('Failed: '+e.message)}}});
+  box.querySelector('#es_new').onclick=()=>{startFor('');editor(box)};
+  const tb=box.querySelector('.estlist tbody');
+  const draw=()=>{if(!tb)return;const f=filter.trim().toLowerCase();const R=Q.filter(q=>!f||(q.name+' '+q.job_name).toLowerCase().includes(f));
+   tb.innerHTML=R.map(q=>`<tr data-id="${q.id}"><td data-l="Estimate"><b>${esc(q.name)}</b>${q.status==='final'?' <span class="pill green">final</span>':''}</td><td data-l="Job">${esc(q.job_name||'none')}</td><td data-l="Created by">${esc(q.author_name)}</td><td data-l="Last edited">${esc(q.last_edited_name||q.author_name)}, ${esc(tCT(q.updated_at))}</td><td data-l="Total hours"><b>${h2((q.totals||{}).total||0)}</b></td><td><span class="row"><button type="button" class="sec sm es_open">Open</button><button type="button" class="sec sm danger es_del">Delete</button></span></td></tr>`).join('');
+   box.querySelector('#es_none').hidden=!!R.length;
+   tb.querySelectorAll('tr[data-id]').forEach(tr=>{tr.querySelector('.es_open').onclick=async()=>{try{await open(tr.dataset.id);editor(box)}catch(e){say('Failed: '+e.message)}};
+    tr.querySelector('.es_del').onclick=async()=>{if(!confirm('Delete this estimate?'))return;try{await Auth.est.del(tr.dataset.id);list(box)}catch(e){say('Failed: '+e.message)}}})};
+  draw();const qi=box.querySelector('#es_q');if(qi)qi.oninput=()=>{filter=qi.value;draw()};
   sheetBox(box.querySelector('#es_sheet'))}
  function sheetBox(el){let prev=null,prevFile=null;
-  const draw=()=>{el.innerHTML=`<p class="s">${sheet?`Current: <b>${esc(sheet.file_name)}</b>, ${sheet.row_count} tasks, uploaded by ${esc(sheet.uploaded_by_name)} on ${esc(dCT(sheet.uploaded_at))}. A new upload replaces it; saved quotes keep their hours.`:'No master sheet yet. Quotes work with hours entered by hand.'}</p>
+  const draw=()=>{el.innerHTML=`<p class="s">${sheet?`Current: <b>${esc(sheet.file_name)}</b>, ${sheet.row_count} tasks, uploaded by ${esc(sheet.uploaded_by_name)} on ${esc(dCT(sheet.uploaded_at))}. A new upload replaces it; saved estimates keep their hours.`:'No master sheet yet. Estimates work with hours entered by hand.'}</p>
     <div class="dropz es_dz" tabindex="0" role="button"><b>Drop the master hours sheet</b><span>xlsx or csv: a Task column and an Hours column (optional OT, Travel, Setup/Report, Unit, Keywords, Category). Rate or dollar columns are ignored.</span><input type="file" accept=".xlsx,.xls,.csv" hidden></div>
     ${prev?`<div class="icard"><div class="ihead"><b>${esc(prevFile.name)}</b><span class="pill green">${prev.rows.length} tasks</span></div>
       ${prev.dropped.length?`<p class="s ok">Ignored and never saved: ${esc(prev.dropped.join(', '))}</p>`:''}${prev.notes.length?`<p class="s">${prev.notes.map(esc).join('<br>')}</p>`:''}
       ${stdTable(prev.rows)}<div class="row ibtns"><button type="button" id="es_sheet_save">Save and replace the master sheet</button><button type="button" class="sec" id="es_sheet_cancel">Cancel</button></div></div>`:''}
     ${sheet&&std.length&&!prev?`<details class="fold"><summary>Standard hours (${std.length})</summary>${stdTable(std)}</details>`:''}`;
-   const dz=el.querySelector('.es_dz'),inp=dz.querySelector('input');dz.onclick=()=>inp.click();
-   ['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('over')}));['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('over')}));
+   const dz=el.querySelector('.es_dz'),inp=dz.querySelector('input');dz.onclick=()=>inp.click();dzFx(dz);
    const take=async f=>{if(!f)return;if(!['xlsx','xls','csv'].includes(ext(f.name)))return say('Use an xlsx or csv file');
     try{const X=await Intake.xlsx();const buf=await f.arrayBuffer();const wb=ext(f.name)==='csv'?X.read(new TextDecoder().decode(buf),{type:'string'}):X.read(buf,{type:'array'});
      const p=E.parseMaster(wb.SheetNames.map(n=>({name:n,rows:X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:null})})));
@@ -134,73 +251,124 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
    dz.addEventListener('drop',e=>take((e.dataTransfer.files||[])[0]));inp.onchange=()=>take(inp.files[0]);
    const sv=el.querySelector('#es_sheet_save');if(sv)sv.onclick=async()=>{sv.disabled=true;try{const path=Auth.uid+'/'+ts()+'-master-'+safe(prevFile.name);
      await Auth.est.upload(path,prevFile);await Auth.est.replaceSheet(prevFile.name.slice(0,200),path,prev.dropped.map(d=>E.noDollars(d).replace(/[$]/g,'').replace(/\s+/g,' ').trim().slice(0,80)),prev.rows);
-     sheet=await Auth.est.sheet();std=await Auth.est.std(sheet.id);prev=null;say('Master sheet saved');draw()}catch(e){sv.disabled=false;say('Failed: '+e.message)}};
+     await loadSheet();prev=null;say('Master sheet saved');draw()}catch(e){sv.disabled=false;say('Failed: '+e.message)}};
    const cc=el.querySelector('#es_sheet_cancel');if(cc)cc.onclick=()=>{prev=null;draw()}};
   draw()}
+ function dzFx(dz){['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('over')}));['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('over')}))}
  const stdTable=rows=>`<div class="tw"><table><thead><tr><th>Category</th><th>Task</th><th>Unit</th><th>Reg</th><th>OT</th><th>Travel</th><th>Setup/report</th><th>Keywords</th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="Category">${esc(r.category)}</td><td data-l="Task">${esc(r.task)}</td><td data-l="Unit">${esc(r.unit)}</td><td data-l="Reg">${h2(r.regular_hours)}</td><td data-l="OT">${h2(r.overtime_hours)}</td><td data-l="Travel">${h2(r.travel_hours)}</td><td data-l="Setup/report">${h2(r.setup_report_hours)}</td><td data-l="Keywords" class="s">${esc((r.keywords||[]).join(', '))}</td></tr>`).join('')}</tbody></table></div>`;
+ /* ---------- saving: manual button plus autosave about 2 seconds after a change ---------- */
+ const stText=()=>st.s==='saving'?'Saving...':st.s==='saved'?'Saved'+(st.at?' '+tCT(st.at):''):st.s==='error'?'Not saved: '+st.msg:st.s==='off'?'Name the estimate to turn on autosave':st.s==='dirty'?'Changes not saved yet':'';
+ const paint=()=>{const e=document.getElementById('eq_state');if(e){e.textContent=stText();e.className='s eqstate '+st.s}};
+ function dirty(){if(!cur)return;st={s:cur.name?'dirty':'off',at:null,msg:''};paint();clearTimeout(timer);if(cur.name)timer=setTimeout(()=>doSave(true),2000)}
+ const printFilesOf=q=>(q.scope_files||[]).filter(f=>f.kind==='prints'),scopeFilesOf=q=>(q.scope_files||[]).filter(f=>f.kind!=='prints');
+ async function doSave(auto){const q=cur;if(!q)return;clearTimeout(timer);timer=null;if(!q.name){st={s:'off'};paint();if(!auto)say('Name the estimate first');return false}
+  if(saving){again=true;return}saving=true;st={s:'saving'};paint();
+  try{for(const [arr,kind] of [[pending,'scope'],[pendingPrints,'prints']]){while(arr.length){const f=arr[0];const path=Auth.uid+'/'+ts()+'-'+(kind==='prints'?'print':'scope')+'-'+safe(f.name);await Auth.est.upload(path,f);
+     q.scope_files=[...(q.scope_files||[]),{name:f.name.slice(0,200),path,size:f.size,kind}];(((q.prints_check||{}).files)||[]).forEach(x=>{if(kind==='prints'&&x.name===f.name.slice(0,200)&&!x.path)x.path=path});arr.shift()}}
+   const lines=q.lines.map(({id,...l})=>({...l,task:E.noDollars(l.task),source:E.noDollars(l.source)}));
+   const id=await Auth.est.save({id:q.id||undefined,name:q.name.slice(0,200),job_name:(q.job_name||'').slice(0,200),status:q.status,notes:q.notes||'',lines,totals:E.totals(lines),scope_files:q.scope_files||[],prints_check:q.prints_check||{},standard_sheet_id:q.standard_sheet_id||(sheet&&sheet.id)||null});
+   if(cur===q)q.id=id;st={s:'saved',at:new Date().toISOString()};paint();return true}
+  catch(e){st={s:'error',msg:e.message};paint();if(!auto)say('Failed: '+e.message);return false}
+  finally{saving=false;if(again){again=false;setTimeout(()=>doSave(true),300)}}}
  /* ---------- editor ---------- */
- function editor(box){const q=cur;const T=E.totals(q.lines);const jobs=jobsFn();
-  box.innerHTML=`<div class="hr-tools"><button type="button" class="sec" id="eq_back">Back to quotes</button></div>
-   <h2>${q.id?'Edit quote':'New quote'}</h2>
-   <div class="bar"><label class="fl q"><span>Quote name</span><input id="eq_name" value="${esc(q.name)}" placeholder="e.g. Acme Solar substation testing"></label>
+ function printsPanel(q){const pc=q.prints_check||{};const files=pc.files||[];if(!files.length)return '';
+  const items=mergeItems(files);const R=E.comparePrints(items,q.lines,pc.scope_cats||[],pc.ignored||[]);
+  const cnt=r=>r.count==null?'count not clear':String(r.count);const pg=r=>esc(r.pages.slice(0,8).join(', ')+(r.pages.length>8?' and more':''));
+  const tagTxt=r=>r.tags&&r.tags.length?`<div class="s">Tags: ${esc(r.tags.slice(0,14).join(', '))}${r.tags.length>14?' and more':''}</div>`:(r.ansi&&r.ansi.length?`<div class="s">Device numbers seen: ${esc(r.ansi.join(', '))}</div>`:'');
+  return `<div class="pchk"><h3>Possible misses (${R.misses.length})</h3>
+   <p class="s">These are suggestions to review, not certain. The software read the prints and these items may be missing from the estimate or have a lower quantity. Counts can be wrong, so check the prints before adding.</p>
+   ${R.misses.length?R.misses.map(r=>`<div class="icard look pmiss" data-cat="${r.cat}"><div class="ihead"><b>${esc(r.label)}</b><span class="pill amber">On prints: ${esc(cnt(r))}</span></div>
+     <p class="s">${esc(r.why)}${r.lines.length?'. Matching lines: '+esc(r.lines.join('; ')):''}</p>${tagTxt(r)}<div class="s">Pages: ${pg(r)}</div>
+     <div class="row ibtns"><button type="button" class="sm p_add">Add to estimate</button><button type="button" class="sec sm p_ign">Ignore</button></div></div>`).join(''):'<p class="s ok">Nothing looks missing. Still check the prints yourself.</p>'}
+   ${R.covered.length?`<details class="fold" open><summary>Covered (${R.covered.length})</summary><ul class="pcov">${R.covered.map(r=>`<li>${esc(r.label)}: prints ${esc(cnt(r))}, estimate ${esc(r.quoteQty)}</li>`).join('')}</ul></details>`:''}
+   ${R.ignored.length?`<details class="fold"><summary>Ignored (${R.ignored.length})</summary>${R.ignored.map(r=>`<div class="row" data-cat="${r.cat}">${esc(r.label)} <button type="button" class="sec sm p_unign">Undo</button></div>`).join('')}</details>`:''}
+   <p class="s">Read ${files.length} print file(s)${pc.ran_at?' on '+esc(tCT(pc.ran_at)):''}. ${esc(files.map(f=>f.name+': '+f.pages+' page(s)'+(f.ocr&&f.ocr.length?', OCR on '+f.ocr.length:'')+(f.skipped&&f.skipped.length?', '+f.skipped.length+' scanned page(s) skipped (OCR limit)':'')+(f.note?' '+f.note:'')).join('; '))}</p></div>`}
+ function editor(box){const q=cur;boxRef=box;const T=E.totals(q.lines);const jobs=jobsFn();
+  const sf=scopeFilesOf(q),pf=printFilesOf(q);
+  box.innerHTML=`<div class="hr-tools"><button type="button" class="sec" id="eq_back">Back to estimates</button><span id="eq_state" class="s eqstate ${st.s}">${esc(stText())}</span></div>
+   <h2>${q.id?'Edit estimate':'New estimate'}</h2>${q.id&&q.last_edited_name?`<p class="s">Last edited by ${esc(q.last_edited_name)}, ${esc(tCT(q.updated_at))}</p>`:''}
+   <div class="bar"><label class="fl q"><span>Estimate name</span><input id="eq_name" value="${esc(q.name)}" placeholder="e.g. Acme Solar substation testing"></label>
     <label class="fl q"><span>Job</span><input id="eq_job" list="eq_jobs" value="${esc(q.job_name)}" placeholder="Pick a job or type a new one"></label><datalist id="eq_jobs">${jobs.map(j=>`<option value="${esc(j)}">`).join('')}</datalist>
     <label class="fl"><span>Status</span><select id="eq_status" data-plain><option value="draft" ${q.status!=='final'?'selected':''}>Draft</option><option value="final" ${q.status==='final'?'selected':''}>Final</option></select></label></div>
-   <div class="dropz eq_dz" tabindex="0" role="button"><b>Drop the job scope or prints</b><span>pdf, docx, xlsx, csv or txt. Line items with quantities are pulled out and matched to the master sheet${sheet?'':' (no master sheet yet, so hours stay blank)'}.</span><input type="file" multiple accept=".pdf,.docx,.xlsx,.xls,.csv,.txt" hidden></div>
-   <div id="eq_files" class="s">${[...(q.scope_files||[]).map(f=>`<a href="#" class="eq_f" data-p="${esc(f.path)}">${esc(f.name)}</a>`),...pending.map(f=>esc(f.name)+' (saved with the quote)')].join(' · ')}</div>
+   <div class="dropz eq_dz" tabindex="0" role="button"><b>Drop the job scope</b><span>pdf, docx, xlsx, csv or txt. Line items with quantities are pulled out and matched to the master sheet${sheet?'':' (no master sheet yet, so hours stay blank)'}.</span><input type="file" multiple accept=".pdf,.docx,.xlsx,.xls,.csv,.txt" hidden></div>
+   <div id="eq_files" class="s">${[...sf.map(f=>`<a href="#" class="eq_f" data-p="${esc(f.path)}">${esc(f.name)}</a>`),...pending.map(f=>esc(f.name)+' (saved with the estimate)')].join(' · ')}</div>
    <div class="tw"><table class="eqt"><thead><tr><th>Task</th><th>Qty</th><th>Unit</th><th>Reg / unit</th><th>OT / unit</th><th>Travel / unit</th><th>Setup, report / unit</th><th>Total hrs</th><th>Match</th><th></th></tr></thead><tbody>
-   ${q.lines.map((l,i)=>`<tr data-i="${i}" class="${l.flag?'flagged':''}"><td data-l="Task"><input class="e_task" value="${esc(l.task)}">${l.source&&l.source!==l.task?`<div class="s">From: ${esc(l.source)}</div>`:''}</td>
+   ${q.lines.map((l,i)=>`<tr data-i="${i}" class="${l.flag?'flagged':''}${l._new?' added':''}"><td data-l="Task"><input class="e_task" value="${esc(l.task)}">${l.source&&l.source!==l.task?`<div class="s">From: ${esc(l.source)}</div>`:''}</td>
      <td data-l="Qty"><input class="e_qty" type="number" min="0" step="1" value="${esc(l.qty)}"></td><td data-l="Unit"><input class="e_unit" value="${esc(l.unit||'each')}"></td>
      ${['reg','ot','tr','sr'].map(k=>`<td data-l="${{reg:'Reg',ot:'OT',tr:'Travel',sr:'Setup, report'}[k]} / unit"><input class="e_h" data-k="${k}" type="number" min="0" step="0.25" value="${esc((l.per||{})[k]??'')}"></td>`).join('')}
      <td data-l="Total hrs"><b>${h2(E.lineTotal(l))}</b></td><td data-l="Match" class="s">${l.std?'Standard: '+esc(l.std.task):'Manual'}${l.flag?`<div class="warnl">${esc(l.flag)}</div>`:''}</td>
      <td><button type="button" class="sec sm danger e_rm">Remove</button></td></tr>`).join('')||'<tr><td colspan="10" class="s">No lines yet. Drop a scope or add a line.</td></tr>'}
    </tbody><tfoot><tr><td colspan="3"><b>Totals</b>${T.blank?` <span class="pill amber">${T.blank} line(s) with no hours</span>`:''}</td><td><b>${h2(T.reg)}</b></td><td><b>${h2(T.ot)}</b></td><td><b>${h2(T.tr)}</b></td><td><b>${h2(T.sr)}</b></td><td><b>${h2(T.total)}</b></td><td colspan="2"></td></tr></tfoot></table></div>
    <div class="kpis"><div class="kpi"><b>${h2(T.total)}</b><span>total hours</span></div><div class="kpi"><b>${h2(T.reg)}</b><span>regular</span></div><div class="kpi"><b>${h2(T.ot)}</b><span>overtime</span></div><div class="kpi"><b>${h2(T.tr)}</b><span>travel</span></div><div class="kpi"><b>${h2(T.sr)}</b><span>setup and report</span></div></div>
+   <details class="fold prints" open><summary>Prints check</summary>
+    <div class="dropz ep_dz" tabindex="0" role="button"><b>Drop prints</b><span>One-lines, three-lines, elevations and schedules (PDF, PNG or JPG). The software looks for equipment the estimate may have missed.</span><input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp" hidden></div>
+    <div id="ep_prog" class="s">${esc(progress)}</div>
+    <div class="s">${pf.map(f=>`<a href="#" class="eq_f" data-p="${esc(f.path)}">${esc(f.name)}</a>`).concat(pendingPrints.map(f=>esc(f.name)+' (saved with the estimate)')).join(' · ')}</div>
+    ${printsPanel(q)}</details>
    <label class="fl q"><span>Notes</span><textarea id="eq_notes" rows="2">${esc(q.notes||'')}</textarea></label>
    <div class="row ibtns"><button type="button" class="sec" id="eq_add">Add line</button>${sheet?'<button type="button" class="sec" id="eq_fill">Fill blank lines from master sheet</button>':''}
-    <button type="button" id="eq_save">Save quote</button><button type="button" class="sec" id="eq_pdf">Export PDF</button><button type="button" class="sec" id="eq_xlsx">Export Excel</button><button type="button" class="sec" id="eq_csv">Export CSV</button></div>
-   <p class="s">Hours only. No rates or dollars are used or stored.</p>`;
+    <button type="button" id="eq_save">Save estimate</button><button type="button" class="sec" id="eq_pdf">Export PDF</button><button type="button" class="sec" id="eq_xlsx">Export Excel</button><button type="button" class="sec" id="eq_csv">Export CSV</button></div>
+   <p class="s">Hours only. No rates or dollars are used or stored. Changes save automatically about 2 seconds after you stop editing.</p>`;
+  q.lines.forEach(l=>{delete l._new});
   const $=s=>box.querySelector(s);const keep=()=>{q.name=$('#eq_name').value.trim();q.job_name=$('#eq_job').value.trim();q.status=$('#eq_status').value;q.notes=E.noDollars($('#eq_notes').value)};
-  $('#eq_back').onclick=()=>{if((q.lines.length||pending.length)&&!q.id&&!confirm('Leave without saving?'))return;cur=null;pending=[];list(box)};
-  ['#eq_name','#eq_job','#eq_status','#eq_notes'].forEach(s=>$(s).onchange=keep);
+  const changed=()=>{keep();dirty()};
+  $('#eq_back').onclick=async()=>{keep();if(timer||st.s==='dirty'){if(q.name)await doSave(true);else if((q.lines.length||pending.length)&&!confirm('This estimate has no name, so it was not saved. Leave anyway?'))return}cur=null;pending=[];pendingPrints=[];list(box)};
+  ['#eq_name','#eq_job','#eq_status','#eq_notes'].forEach(s=>$(s).onchange=changed);
   box.querySelectorAll('tr[data-i]').forEach(tr=>{const l=q.lines[+tr.dataset.i];
-   tr.querySelector('.e_task').onchange=e=>{l.task=E.noDollars(e.target.value);if(!l.std&&sheet){E.fill(l,std)}keep();editor(box)};
-   tr.querySelector('.e_qty').onchange=e=>{l.qty=Math.max(0,+e.target.value||0);l.flag=(l.flag||'').replace(/quantity not stated, set to 1(; )?/,'');keep();editor(box)};
-   tr.querySelector('.e_unit').onchange=e=>{l.unit=E.noDollars(e.target.value)||'each'};
+   tr.querySelector('.e_task').onchange=e=>{l.task=E.noDollars(e.target.value);if(!l.std&&sheet){E.fill(l,std)}changed();editor(box)};
+   tr.querySelector('.e_qty').onchange=e=>{l.qty=Math.max(0,+e.target.value||0);l.flag=(l.flag||'').replace(/(quantity not stated|count not clear on prints), set to 1(; )?/,'');changed();editor(box)};
+   tr.querySelector('.e_unit').onchange=e=>{l.unit=E.noDollars(e.target.value)||'each';changed()};
    tr.querySelectorAll('.e_h').forEach(inp=>inp.onchange=e=>{const v=e.target.value===''?null:Math.max(0,+e.target.value);l.per={...(l.per||{}),[inp.dataset.k]:v};if(l.std){l.match='edited';l.std={...l.std,edited:true}}
-    if(['reg','ot','tr','sr'].some(k=>l.per[k]!=null))l.flag=(l.flag||'').replace(/(^|; )no standard hours[^;]*/,'').replace(/^; /,'');keep();editor(box)});
-   tr.querySelector('.e_rm').onclick=()=>{q.lines.splice(+tr.dataset.i,1);keep();editor(box)}});
-  $('#eq_add').onclick=()=>{keep();q.lines.push(blankLine());editor(box);const t=box.querySelectorAll('.e_task');if(t.length)t[t.length-1].focus()};
-  const fb=$('#eq_fill');if(fb)fb.onclick=()=>{keep();let n=0;q.lines.forEach(l=>{if(['reg','ot','tr','sr'].every(k=>(l.per||{})[k]==null)){E.fill(l,std);if(l.std)n++}});say(n+' line(s) filled');editor(box)};
+    if(['reg','ot','tr','sr'].some(k=>l.per[k]!=null))l.flag=(l.flag||'').replace(/(^|; )no standard hours[^;]*/,'').replace(/^; /,'');changed();editor(box)});
+   tr.querySelector('.e_rm').onclick=()=>{q.lines.splice(+tr.dataset.i,1);changed();editor(box)}});
+  $('#eq_add').onclick=()=>{keep();q.lines.push(blankLine());dirty();editor(box);const t=box.querySelectorAll('.e_task');if(t.length)t[t.length-1].focus()};
+  const fb=$('#eq_fill');if(fb)fb.onclick=()=>{keep();let n=0;q.lines.forEach(l=>{if(['reg','ot','tr','sr'].every(k=>(l.per||{})[k]==null)){E.fill(l,std);if(l.std)n++}});say(n+' line(s) filled');dirty();editor(box)};
   box.querySelectorAll('.eq_f').forEach(a=>a.onclick=async e=>{e.preventDefault();try{window.open(await Auth.est.fileUrl(a.dataset.p),'_blank','noopener')}catch(x){say('Failed: '+x.message)}});
-  const dz=$('.eq_dz'),inp=dz.querySelector('input');dz.onclick=()=>inp.click();
-  ['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('over')}));['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('over')}));
+  const dz=$('.eq_dz'),inp=dz.querySelector('input');dz.onclick=()=>inp.click();dzFx(dz);
   const take=async files=>{keep();let added=0;const bad=[];
    for(const f of files){if(f.size>25e6){bad.push(f.name+': larger than 25 MB');continue}
-    try{const t=await fileText(f);const L=E.parseScope(t);L.forEach(x=>{const l={...blankLine(),...x,unit:'each',source:x.source};if(sheet)E.fill(l,std);else l.flag=[l.flag,'no master sheet, enter hours by hand'].filter(Boolean).join('; ');q.lines.push(l);added++});
+    try{const t=await fileText(f);scopeText+='\n'+t;const L=E.parseScope(t);L.forEach(x=>{const l={...blankLine(),...x,unit:'each',source:x.source};if(sheet)E.fill(l,std);else l.flag=[l.flag,'no master sheet, enter hours by hand'].filter(Boolean).join('; ');q.lines.push(l);added++});
      pending.push(f);if(!L.length)bad.push(f.name+': no scope line items found; add lines by hand')}catch(e){bad.push(f.name+': '+e.message)}}
-   say(added+' line(s) added');editor(box);if(bad.length)box.querySelector('#eq_files').insertAdjacentHTML('afterend',`<p class="warn">${bad.map(esc).join('<br>')}</p>`)};
+   q.prints_check={...(q.prints_check||{}),scope_cats:[...new Set([...((q.prints_check||{}).scope_cats||[]),...E.scopeCats(scopeText)])]};
+   say(added+' line(s) added');dirty();editor(box);if(bad.length)box.querySelector('#eq_files').insertAdjacentHTML('afterend',`<p class="warn">${bad.map(esc).join('<br>')}</p>`)};
   dz.addEventListener('drop',e=>take([...(e.dataTransfer.files||[])]));inp.onchange=()=>{take([...inp.files]);inp.value=''};
-  $('#eq_save').onclick=async()=>{keep();if(!q.name)return say('Name the quote first');const b=$('#eq_save');b.disabled=true;
-   try{for(const f of pending){const path=Auth.uid+'/'+ts()+'-scope-'+safe(f.name);await Auth.est.upload(path,f);q.scope_files=[...(q.scope_files||[]),{name:f.name.slice(0,200),path,size:f.size}]}pending=[];
-    const lines=q.lines.map(({id,...l})=>({...l,task:E.noDollars(l.task),source:E.noDollars(l.source)}));
-    q.id=await Auth.est.save({id:q.id||undefined,name:q.name.slice(0,200),job_name:q.job_name.slice(0,200),status:q.status,notes:q.notes,lines,totals:E.totals(lines),scope_files:q.scope_files,standard_sheet_id:q.standard_sheet_id||(sheet&&sheet.id)||null});
-    say('Quote saved');editor(box)}catch(e){say('Failed: '+e.message);b.disabled=false}};
+  /* prints */
+  const pz=$('.ep_dz'),pin=pz.querySelector('input');pz.onclick=()=>pin.click();dzFx(pz);
+  const takePrints=async files=>{keep();const bad=[];const budget={ocr:LIM().ocr};const pc=q.prints_check=q.prints_check||{};pc.files=pc.files||[];
+   const prog=t=>{progress=t;const e=document.getElementById('ep_prog');if(e)e.textContent=t};
+   prog(`Reading ${files.length} print file(s)...`);
+   for(const f of files){if(f.size>25e6){bad.push(f.name+': larger than 25 MB');continue}
+    try{const r=await readPrint(f,prog,budget);const items=E.parsePrints(r.pages);pc.files=pc.files.filter(x=>x.name!==r.name);
+     pc.files.push({name:r.name,pages:r.pages.length,ocr:r.ocr,skipped:r.skipped,note:r.note,items:items.map(i=>({cat:i.cat,label:i.label,count:i.count,basis:i.basis,tags:i.tags,tagPages:i.tagPages,pages:i.pages,ansi:i.ansi,mentions:i.mentions}))});
+     pendingPrints=pendingPrints.filter(x=>x.name!==f.name);pendingPrints.push(f);if(!items.length)bad.push(f.name+': no equipment found (try a clearer scan, or the text may be too small)')}
+    catch(e){bad.push(f.name+': '+e.message)}}
+   await ocrEnd();pc.ran_at=new Date().toISOString();progress=bad.length?'':'Done reading prints.';dirty();editor(box);
+   if(bad.length)box.querySelector('#ep_prog').insertAdjacentHTML('afterend',`<p class="warn">${bad.map(esc).join('<br>')}</p>`)};
+  pz.addEventListener('drop',e=>takePrints([...(e.dataTransfer.files||[])]));pin.onchange=()=>{takePrints([...pin.files]);pin.value=''};
+  const pcIgn=(cat,on)=>{const pc=q.prints_check;const s=new Set(pc.ignored||[]);on?s.add(cat):s.delete(cat);pc.ignored=[...s];dirty();editor(box)};
+  box.querySelectorAll('.pmiss').forEach(c=>{const cat=c.dataset.cat;
+   c.querySelector('.p_add').onclick=()=>{keep();const items=mergeItems(q.prints_check.files||[]);const R=E.comparePrints(items,q.lines,q.prints_check.scope_cats||[],q.prints_check.ignored||[]);const row=R.misses.find(r=>r.cat===cat);if(!row)return;
+    const l={...blankLine(),...E.lineFromPrint(row,std),_new:true};q.lines.push(l);q.prints_check.added=[...new Set([...(q.prints_check.added||[]),cat])];say('Added to estimate: '+row.label);dirty();editor(box);
+    const tr=box.querySelector('.eqt tr.added');if(tr)tr.scrollIntoView({block:'center'})};
+   c.querySelector('.p_ign').onclick=()=>pcIgn(cat,true)});
+  box.querySelectorAll('.p_unign').forEach(b=>b.onclick=()=>pcIgn(b.closest('[data-cat]').dataset.cat,false));
+  $('#eq_save').onclick=async()=>{keep();const b=$('#eq_save');b.disabled=true;const ok=await doSave(false);if(ok){say('Estimate saved');editor(box)}else b.disabled=false};
   const rows=()=>q.lines.map(l=>[l.task,l.qty,l.unit||'each',...['reg','ot','tr','sr'].map(k=>(l.per||{})[k]??''),E.lineTotal(l),l.std?'Standard: '+l.std.task:'Manual',l.flag||'']);
   const HEAD=['Task','Qty','Unit','Regular hrs per unit','OT hrs per unit','Travel hrs per unit','Setup and report hrs per unit','Total hrs','Match','Flag'];
-  const fname=()=>'powerwave_quote_'+(q.name||'untitled').replace(/[^A-Za-z0-9]+/g,'_').slice(0,60);
+  const fname=()=>'powerwave_estimate_'+(q.name||'untitled').replace(/[^A-Za-z0-9]+/g,'_').slice(0,60);
   $('#eq_csv').onclick=()=>{keep();const t=E.totals(q.lines);const cq=v=>{const s=String(v??'');return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
-   const csv=[['Quote',q.name],['Job',q.job_name],[],HEAD,...rows(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]].map(r=>r.map(cq).join(',')).join('\n');
+   const csv=[['Estimate',q.name],['Job',q.job_name],[],HEAD,...rows(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]].map(r=>r.map(cq).join(',')).join('\n');
    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=fname()+'.csv';a.click()};
   $('#eq_xlsx').onclick=async()=>{keep();const X=await Intake.xlsx();const t=E.totals(q.lines);
-   const ws=X.utils.aoa_to_sheet([['Powerwave Services quote (hours only)'],['Quote',q.name],['Job',q.job_name],['Status',q.status],['Date',new Date().toISOString().slice(0,10)],[],HEAD,...rows(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]]);
-   ws['!cols']=[{wch:48},{wch:6},{wch:8},{wch:12},{wch:12},{wch:12},{wch:14},{wch:10},{wch:30},{wch:36}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,'Quote');X.writeFile(wb,fname()+'.xlsx')};
+   const ws=X.utils.aoa_to_sheet([['Powerwave Services estimate (hours only)'],['Estimate',q.name],['Job',q.job_name],['Status',q.status],['Date',new Date().toISOString().slice(0,10)],[],HEAD,...rows(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]]);
+   ws['!cols']=[{wch:48},{wch:6},{wch:8},{wch:12},{wch:12},{wch:12},{wch:14},{wch:10},{wch:30},{wch:36}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,'Estimate');X.writeFile(wb,fname()+'.xlsx')};
   $('#eq_pdf').onclick=()=>{keep();const t=E.totals(q.lines);const w=window.open('','_blank');if(!w)return say('Allow pop-ups to export the PDF');
    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(fname())}</title><style>body{font:12px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0 0 4px}
     table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #bbb;padding:4px 6px;text-align:left;vertical-align:top}th{background:#eef2f7}td.n{text-align:right}tfoot td{font-weight:bold}.m{color:#555}@page{margin:14mm}</style></head><body>
-    <h1>Powerwave Services quote</h1><div class="m">${esc(q.name)}${q.job_name?' · Job: '+esc(q.job_name):''} · ${esc(q.status)} · ${new Date().toLocaleDateString('en-US')}</div><div class="m">Hours only. Rates and dollars are not included.</div>
+    <h1>Powerwave Services estimate</h1><div class="m">${esc(q.name)}${q.job_name?' · Job: '+esc(q.job_name):''} · ${esc(q.status)} · ${new Date().toLocaleDateString('en-US')}</div><div class="m">Hours only. Rates and dollars are not included.</div>
     <table><thead><tr><th>Task</th><th>Qty</th><th>Unit</th><th>Reg / unit</th><th>OT / unit</th><th>Travel / unit</th><th>Setup, report / unit</th><th>Total hrs</th></tr></thead><tbody>
     ${q.lines.map(l=>`<tr><td>${esc(l.task)}${l.flag?`<div class="m">${esc(l.flag)}</div>`:''}</td><td class="n">${esc(l.qty)}</td><td>${esc(l.unit||'each')}</td>${['reg','ot','tr','sr'].map(k=>`<td class="n">${h2((l.per||{})[k])}</td>`).join('')}<td class="n">${h2(E.lineTotal(l))}</td></tr>`).join('')}</tbody>
     <tfoot><tr><td colspan="3">Totals</td><td class="n">${h2(t.reg)}</td><td class="n">${h2(t.ot)}</td><td class="n">${h2(t.tr)}</td><td class="n">${h2(t.sr)}</td><td class="n">${h2(t.total)}</td></tr></tfoot></table>
     ${q.notes?`<p><b>Notes:</b> ${esc(q.notes)}</p>`:''}<script>window.onload=()=>setTimeout(()=>window.print(),200)<\/script></body></html>`);w.document.close()}}
- return {view,setJobs:f=>{jobsFn=f},reset:()=>{cur=null;pending=[]},NOTE};
+ return {view,open,startFor,setJobs:f=>{jobsFn=f},reset:()=>{cur=null;pending=[];pendingPrints=[]},NOTE,_state:()=>({cur,st})};
 })();
