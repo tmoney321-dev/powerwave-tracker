@@ -534,14 +534,27 @@ const V={
    const X=S&&S.expired_cal_sheets;
    if(!X){box.innerHTML='<p class="warn">No expired cal sheet list published yet.</p>';return}
    const rows=X.rows||[];
-   box.innerHTML=`<p class="s">${rows.length} expired PowerWave cal sheet${rows.length===1?'':'s'}, most recently expired first. PowerWave Cal Sheets only (Expired folder and past dated folders).</p>
-    <div class="tw"><table><thead><tr><th>Unit</th><th>Serial</th><th>Make / model</th><th>Due</th><th>Folder</th><th>File</th><th>Sheet</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${esc(r.unit)}</td><td>${esc(r.serial)}</td><td>${esc(r.model)}</td><td>${esc(r.due||'')}</td><td>${esc(r.folder)}</td><td>${esc(r.file)}</td><td><button type="button" class="btn sec xc-open" data-i="${i}">Open sheet</button></td></tr>`).join('')}</tbody></table></div>`;
-   box.querySelectorAll('.xc-open').forEach(b=>b.onclick=async()=>{
-    const r=rows[+b.dataset.i];
-    if(!r||!r.storage){toast('Sheet not uploaded');return}
-    try{const u=await Auth.pdfUrl(r.storage);const w=window.open(u,'_blank','noopener');if(!w)location.href=u}
-    catch(e){toast('Cal sheet: '+(e.message||e))}
-   });
+   box.innerHTML=`<div class="xc-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 10px">
+     <input id="xc_q" type="search" placeholder="Search unit, serial, model, file…" autocomplete="off" style="flex:1 1 260px;max-width:460px;padding:8px 10px;border:1px solid #c5cdd9;border-radius:8px;font-size:14px">
+     <span id="xc_count" class="s"></span></div>
+    <p class="s">Most recently expired first. PowerWave Cal Sheets only (Expired folder and past dated folders).</p>
+    <div class="tw"><table><thead><tr><th>Unit</th><th>Serial</th><th>Make / model</th><th>Due</th><th>Folder</th><th>File</th><th>Sheet</th></tr></thead><tbody id="xc_body"></tbody></table></div>`;
+   const hay=r=>[r.unit,r.serial,r.model,r.due,r.folder,r.file].map(v=>String(v||'').toLowerCase()).join(' ');
+   const draw=()=>{
+    const q=(document.getElementById('xc_q').value||'').trim().toLowerCase();
+    const terms=q.split(/\s+/).filter(Boolean);
+    const shown=rows.map((r,i)=>[r,i]).filter(([r])=>terms.every(t=>hay(r).includes(t)));
+    document.getElementById('xc_count').textContent=terms.length?`${shown.length} of ${rows.length} expired PowerWave cal sheets`:`${rows.length} expired PowerWave cal sheet${rows.length===1?'':'s'}`;
+    document.getElementById('xc_body').innerHTML=shown.length?shown.map(([r,i])=>`<tr><td>${esc(r.unit)}</td><td>${esc(r.serial)}</td><td>${esc(r.model)}</td><td>${esc(r.due||'')}</td><td>${esc(r.folder)}</td><td>${esc(r.file)}</td><td><button type="button" class="btn sec xc-open" data-i="${i}">Open sheet</button></td></tr>`).join(''):'<tr><td colspan="7" class="s">No expired cal sheets match.</td></tr>';
+    box.querySelectorAll('.xc-open').forEach(b=>b.onclick=async()=>{
+     const r=rows[+b.dataset.i];
+     if(!r||!r.storage){toast('Sheet not uploaded');return}
+     try{const u=await Auth.pdfUrl(r.storage);const w=window.open(u,'_blank','noopener');if(!w)location.href=u}
+     catch(e){toast('Cal sheet: '+(e.message||e))}
+    });
+   };
+   document.getElementById('xc_q').oninput=draw;
+   draw();
   })()},
  estimates(){if(!Auth.isAdmin){app.innerHTML='<p class="warn">Admins only.</p>';return}const d=document.createElement('div');d.className='hd';d.innerHTML='<h1>Estimates</h1><span class="s">Estimates (admin only)</span>';app.append(d);
   Estimates.setJobs(()=>[...new Set(((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job).filter(j=>j&&j!=='Unassigned'))].sort());Estimates.view(app)},
