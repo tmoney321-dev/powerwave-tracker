@@ -33,21 +33,36 @@ const EstCore=(()=>{
   ot:/^(ot|o\/t|overtime)( ?(hours|hrs))?$/i,travel:/^(tt|travel)( ?(hours|hrs|time))?$/i,setup:/^(setup|set ?up|report(ing)?|setup ?\/ ?report|set ?up ?(and|&|\/) ?report|prep)( ?(hours|hrs))?$/i,
   unit:/^(unit|uom|per|unit of measure)$/i,keywords:/^(keywords?|aliases?|match|also called|synonyms?)$/i,category:/^(category|type|group|class|section)$/i,notes:/^(notes?|comments?|remarks?)$/i};
  const num=v=>{if(v==null||v==='')return 0;if(typeof v==='number')return v;const s=String(v).replace(/[^0-9.:-]/g,'');if(/^\d+:\d{2}$/.test(s)){const [h,m]=s.split(':');return +h+(+m)/60}const n=parseFloat(s);return isNaN(n)?NaN:n};
+ /* rate and price columns on the master sheet (admin only): hourly rates (Rate, Hourly rate, Labor rate, $/hr) and per unit prices (Price, Cost, Unit price, $ each) */
+ const MONEYNUM='(?:\\$\\s*)?(?:\\d[\\d,]*(?:\\.\\d+)?)';
+ function rateKind(h){const s=String(h||'').toLowerCase().replace(/[_\s]+/g,' ').trim();if(!s)return null;
+  if(/\b(ot|o\/t|overtime)\b/.test(s)&&/(rate|\$|price)/.test(s)&&!/(hours|hrs)\b/.test(s))return 'ot_rate';
+  if(/\b(tt|travel)\b/.test(s)&&/(rate|\$|price)/.test(s)&&!/(hours|hrs)\b/.test(s))return 'travel_rate';
+  if(/(unit price|price ?(\/|per) ?(unit|ea|each)|\$ ?(\/|per) ?(unit|ea|each)|\$ ?each|price each|each price|per unit price)/.test(s))return 'unit_price';
+  if(/^(price|prices|cost|costs|unit cost|price \(\$\)|cost \(\$\)|price \$|cost \$)$/.test(s))return 'unit_price';
+  if(/(hourly|labor rate|labour rate|\$ ?(\/|per) ?h(r|our)?\b|rate ?(\/|per) ?h(r|our)\b|per hour)/.test(s))return 'hourly_rate';
+  if(/^((pay|billing|labor|labour|shop|sell|customer|standard|straight time|st) )?rates?( \(\$\)| \$)?$/.test(s))return 'hourly_rate';
+  if(/^(cost|price)s? ?(\/|per) ?(unit|ea|each|item|piece)$/.test(s))return 'unit_price';
+  return null}
  function parseMaster(sheets){const res={rows:[],dropped:new Set(),notes:[],format:''};
   for(const sh of sheets){const A=sh.rows;let hi=-1,map=null;
    for(let i=0;i<Math.min(A.length,30);i++){const m={};(A[i]||[]).forEach((c,j)=>{const h=String(c??'').replace(/[_\s]+/g,' ').trim();if(!h)return;
      for(const k of ['task','reg','ot','travel','setup','unit','keywords','category','notes'])if(m[k]==null&&H[k].test(h)){m[k]=j;return}
+     const rk=rateKind(h);if(rk){if(m[rk]==null){m[rk]=j;return}}
      if(PAY.test(h))(m.pay=m.pay||[]).push(j);else (m.other=m.other||[]).push(j)});
     if(m.task!=null&&(m.reg!=null||m.ot!=null||m.travel!=null||m.setup!=null)){hi=i;map=m;break}}
    if(hi<0)continue;res.format='Hours table on sheet '+sh.name;
    [...(map.pay||[]),...(map.other||[])].forEach(j=>res.dropped.add(String(A[hi][j]).trim()));
+   res.rate_cols={};['hourly_rate','ot_rate','travel_rate','unit_price'].forEach(k=>{if(map[k]!=null)res.rate_cols[k]=String(A[hi][map[k]]).trim()});
    for(let ri=hi+1;ri<A.length;ri++){const r=A[ri]||[];const task=noDollars(r[map.task]);if(!task)continue;
     const g=k=>map[k]!=null?num(r[map[k]]):0;const reg=g('reg'),ot=g('ot'),tr=g('travel'),sr=g('setup');
     if([reg,ot,tr,sr].some(x=>isNaN(x)||x<0||x>1000)){res.notes.push(`Row ${ri+1} (${task}): unreadable hours, skipped`);continue}
     if(reg+ot+tr+sr<=0){res.notes.push(`Row ${ri+1} (${task}): no hours, skipped`);continue}
     const kw=map.keywords!=null?String(r[map.keywords]??'').split(/[,;|\/]/).map(x=>noDollars(x)).filter(Boolean):[];
+    const money=k=>{if(map[k]==null)return null;const v=r[map[k]];if(v==null||String(v).trim()==='')return null;const n=num(v);return isNaN(n)||n<0?null:r2(n)};
     res.rows.push({task:task.slice(0,160),category:map.category!=null?noDollars(r[map.category]).slice(0,80):'',unit:map.unit!=null?(noDollars(r[map.unit])||'each').slice(0,30):'each',keywords:kw.slice(0,20),
-     regular_hours:r2(reg),overtime_hours:r2(ot),travel_hours:r2(tr),setup_report_hours:r2(sr),notes:map.notes!=null?noDollars(r[map.notes]).slice(0,200):''})}
+     regular_hours:r2(reg),overtime_hours:r2(ot),travel_hours:r2(tr),setup_report_hours:r2(sr),notes:map.notes!=null?noDollars(r[map.notes]).slice(0,200):'',
+     hourly_rate:money('hourly_rate'),ot_rate:money('ot_rate'),travel_rate:money('travel_rate'),unit_price:money('unit_price')})}
    if(res.rows.length)break}
   res.dropped=[...res.dropped].filter(Boolean);return res}
  /* ---------- matching ---------- */
@@ -65,9 +80,9 @@ const EstCore=(()=>{
   const top=best[0],tie=best.filter(b=>b.score===top.score&&b.ov===top.ov&&b.s.task!==top.s.task);
   if(tie.length)return {ambiguous:[top.s.task,...tie.map(t=>t.s.task)]};return {std:top.s}}
  function fill(line,std){const m=matchStd(line.task,std);
-  if(m.std){line.per={reg:+m.std.regular_hours||0,ot:+m.std.overtime_hours||0,tr:+m.std.travel_hours||0,sr:+m.std.setup_report_hours||0};line.std={id:m.std.id||'',task:m.std.task,unit:m.std.unit||'each'};line.unit=m.std.unit||line.unit||'each';line.match='standard';line.flag=(line.flag||'').replace(/(^|; )no standard hours[^;]*/,'').replace(/^; /,'')}
+  if(m.std){const old=line.per||{};line.per={reg:+m.std.regular_hours||0,ot:old.ot??null,tr:old.tr??null,sr:+m.std.setup_report_hours||0};line.std={id:m.std.id||'',task:m.std.task,unit:m.std.unit||'each'};applyRates(line,m.std);line.unit=m.std.unit||line.unit||'each';line.match='standard';line.flag=(line.flag||'').replace(/(^|; )no standard hours[^;]*/,'').replace(/^; /,'')}
   else{line.per=line.per||{reg:null,ot:null,tr:null,sr:null};line.std=null;line.match='manual';const why=m.ambiguous?'no standard hours (more than one match: '+m.ambiguous.slice(0,3).join(', ')+')':'no standard hours match, enter by hand';
-   line.flag=[line.flag,why].filter(Boolean).join('; ')}
+   line.flag=(line.flag||'').split('; ').filter(f=>f&&f!==why).concat([why]).join('; ')}
   return line}
  function totals(lines){const t={reg:0,ot:0,tr:0,sr:0,total:0,lines:lines.length,blank:0};
   lines.forEach(l=>{const q=+l.qty||0,p=l.per||{};const blank=['reg','ot','tr','sr'].every(k=>p[k]==null||p[k]==='');if(blank)t.blank++;
@@ -170,7 +185,7 @@ const EstCore=(()=>{
   const l={task:row.label,source:'from prints: '+pgShort(row.pages,false),qty,unit:'each',per:{reg:null,ot:null,tr:null,sr:null},std:null,match:'manual',flag:row.count==null?'count not clear on prints, set to 1':'',cat:row.cat,tags,print_count:row.count,qty_manual:false};
   if(catOf(row.cat)&&catOf(row.cat).site)l.unit='site';
   const m=stdForCat(row.cat,row.label,std);
-  if(m.std){l.per={reg:+m.std.regular_hours||0,ot:+m.std.overtime_hours||0,tr:+m.std.travel_hours||0,sr:+m.std.setup_report_hours||0};l.std={id:m.std.id||'',task:m.std.task,unit:m.std.unit||'each'};l.unit=m.std.unit||l.unit;l.match='standard'}
+  if(m.std){l.per={reg:+m.std.regular_hours||0,ot:null,tr:null,sr:+m.std.setup_report_hours||0};l.std={id:m.std.id||'',task:m.std.task,unit:m.std.unit||'each'};l.unit=m.std.unit||l.unit;l.match='standard';applyRates(l,m.std)}
   else l.flag=[l.flag,m.ambiguous?'no standard hours (more than one match: '+m.ambiguous.slice(0,3).join(', ')+')':'no standard hours match, enter by hand'].filter(Boolean).join('; ');
   return l}
  /* tags go onto existing lines that match one category only and hold no tags yet */
@@ -179,7 +194,22 @@ const EstCore=(()=>{
    const L=(lines||[]).filter(l=>!tagsOf(l).length&&(!l.cat||l.cat===it.cat)&&lineHasCat(l.task+' '+(l.source||''),it.cat)&&PCAT.filter(c=>lineHasCat(l.task+' '+(l.source||''),c.cat)).length===1);
    if(L.length===1&&!(lines||[]).some(l=>l.cat===it.cat&&tagsOf(l).length)){attachTags(L[0],it);n++}}
   return n}
- return {parseScope,qtyOf,parseMaster,matchStd,fill,totals,lineTotal,docxText,toks,noDollars,r2,parsePrints,comparePrints,lineFromPrint,lineHasCat,scopeCats,PCAT,tagsOf,tagsText,tagLabel,pgShort,multiFile,syncQty,attachTags,autoAttach,cleanTag};
+ /* ---------- rates and amounts (admin only) ----------
+    line.rate = {hourly, ot, travel, unit_price} copied from the matched master sheet row (a value the user typed on the line sets edited:true and is kept).
+    Amount = qty x (reg hrs x hourly rate + setup/report hrs x hourly rate + OT hrs x OT rate + travel hrs x travel rate) + qty x unit price.
+    OT rate and travel rate default to the hourly rate when the sheet has no separate one. Blank hours count as 0. */
+ const RK=['hourly','ot','travel','unit_price'];
+ const numOrNull=v=>v==null||v===''||isNaN(+v)?null:+v;
+ function applyRates(l,s){if(l.rate&&l.rate.edited)return l;const r={hourly:numOrNull(s.hourly_rate),ot:numOrNull(s.ot_rate),travel:numOrNull(s.travel_rate),unit_price:numOrNull(s.unit_price)};
+  if(RK.some(k=>r[k]!=null))l.rate=r;else if(l.rate)delete l.rate;return l}
+ const hasRate=l=>!!l.rate&&RK.some(k=>numOrNull(l.rate[k])!=null);
+ const anyRates=lines=>(lines||[]).some(hasRate);
+ function lineAmount(l){if(!hasRate(l))return null;const q=+l.qty||0,p=l.per||{},r=l.rate||{};const h=k=>p[k]==null||p[k]===''?0:+p[k]||0;
+  const hr=numOrNull(r.hourly),otr=numOrNull(r.ot)??hr,trr=numOrNull(r.travel)??hr,up=numOrNull(r.unit_price);
+  let a=0;if(hr!=null)a+=h('reg')*hr+h('sr')*hr;if(otr!=null)a+=h('ot')*otr;if(trr!=null)a+=h('tr')*trr;if(up!=null)a+=q*up;
+  return r2((hr!=null?q*(h('reg')*hr+h('sr')*hr):0)+(otr!=null?q*h('ot')*otr:0)+(trr!=null?q*h('tr')*trr:0)+(up!=null?q*up:0))}
+ const money=n=>n==null||n===''?'':'$'+(+n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+ return {parseScope,qtyOf,parseMaster,matchStd,fill,totals,lineTotal,docxText,toks,noDollars,r2,parsePrints,comparePrints,lineFromPrint,lineHasCat,scopeCats,PCAT,tagsOf,tagsText,tagLabel,pgShort,multiFile,syncQty,attachTags,autoAttach,cleanTag,rateKind,applyRates,hasRate,anyRates,lineAmount,money,numOrNull};
 })();
 if(typeof module!=='undefined')module.exports=EstCore;
 
@@ -191,7 +221,7 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
  const ext=n=>((/\.([a-z0-9]+)$/i.exec(n||'')||[])[1]||'').toLowerCase();
  const dCT=t=>t?new Date(t).toLocaleDateString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric'}):'';
  const tCT=t=>t?new Date(t).toLocaleString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' CT':'';
- const NOTE='Upload your master hours sheet here so estimates fill in hours automatically. Rates and dollars can be added later.';
+ const NOTE='Upload your master hours sheet here so estimates fill in regular and setup and report hours automatically. The master sheet can include rates or prices, and estimates will total them.';
  const PHONE=()=>matchMedia('(max-width:760px)').matches||(navigator.deviceMemory&&navigator.deviceMemory<=4);
  const LIM=()=>PHONE()?{pages:25,ocr:4,px:2000}:{pages:60,ocr:12,px:2600};
  let sheet=null,std=[],cur=null,pending=[],pendingPrints=[],jobsFn=()=>[],filter='',scopeText='';
@@ -266,11 +296,12 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
     tr.querySelector('.es_del').onclick=async()=>{if(!confirm('Delete this estimate?'))return;try{await Auth.est.del(tr.dataset.id);list(box)}catch(e){say('Failed: '+e.message)}}})};
   draw();const qi=box.querySelector('#es_q');if(qi)qi.oninput=()=>{filter=qi.value;draw()};
   sheetBox(box.querySelector('#es_sheet'))}
+ const keptRateCols=p=>Object.entries(p.rate_cols||{}).filter(([k])=>(p.rows||[]).some(r=>r[k]!=null&&r[k]!=='')).map(([,h])=>h);
  function sheetBox(el){let prev=null,prevFile=null;
   const draw=()=>{el.innerHTML=`<p class="s">${sheet?`Current: <b>${esc(sheet.file_name)}</b>, ${sheet.row_count} tasks, uploaded by ${esc(sheet.uploaded_by_name)} on ${esc(dCT(sheet.uploaded_at))}. A new upload replaces it; saved estimates keep their hours.`:'No master sheet yet. Estimates work with hours entered by hand.'}</p>
-    <div class="dropz es_dz" tabindex="0" role="button"><b>Drop the master hours sheet</b><span>xlsx or csv: a Task column and an Hours column (optional OT, Travel, Setup/Report, Unit, Keywords, Category). Rate or dollar columns are ignored.</span><input type="file" accept=".xlsx,.xls,.csv" hidden></div>
+    <div class="dropz es_dz" tabindex="0" role="button"><b>Drop the master hours sheet</b><span>xlsx or csv: a Task column and an Hours column (optional OT, Travel, Setup/Report, Unit, Keywords, Category, rates or prices). Rate and price columns are kept and shown in estimates.</span><input type="file" accept=".xlsx,.xls,.csv" hidden></div>
     ${prev?`<div class="icard"><div class="ihead"><b>${esc(prevFile.name)}</b><span class="pill green">${prev.rows.length} tasks</span></div>
-      ${prev.dropped.length?`<p class="s ok">Ignored and never saved: ${esc(prev.dropped.join(', '))}</p>`:''}${prev.notes.length?`<p class="s">${prev.notes.map(esc).join('<br>')}</p>`:''}
+      ${prev.dropped.length?`<p class="s ok">Ignored and never saved: ${esc(prev.dropped.join(', '))}</p>`:''}${keptRateCols(prev).length?`<p class="s ok">Rate and price columns kept: ${esc(keptRateCols(prev).join(', '))}</p>`:''}<p class="s">OT and Travel hours are left for you to enter on each estimate.</p>${prev.notes.length?`<p class="s">${prev.notes.map(esc).join('<br>')}</p>`:''}
       ${stdTable(prev.rows)}<div class="row ibtns"><button type="button" id="es_sheet_save">Save and replace the master sheet</button><button type="button" class="sec" id="es_sheet_cancel">Cancel</button></div></div>`:''}
     ${sheet&&std.length&&!prev?`<details class="fold"><summary>Standard hours (${std.length})</summary>${stdTable(std)}</details>`:''}`;
    const dz=el.querySelector('.es_dz'),inp=dz.querySelector('input');dz.onclick=()=>inp.click();dzFx(dz);
@@ -285,7 +316,8 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
    const cc=el.querySelector('#es_sheet_cancel');if(cc)cc.onclick=()=>{prev=null;draw()}};
   draw()}
  function dzFx(dz){['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('over')}));['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('over')}))}
- const stdTable=rows=>`<div class="tw"><table><thead><tr><th>Category</th><th>Task</th><th>Unit</th><th>Reg</th><th>OT</th><th>Travel</th><th>Setup/report</th><th>Keywords</th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="Category">${esc(r.category)}</td><td data-l="Task">${esc(r.task)}</td><td data-l="Unit">${esc(r.unit)}</td><td data-l="Reg">${h2(r.regular_hours)}</td><td data-l="OT">${h2(r.overtime_hours)}</td><td data-l="Travel">${h2(r.travel_hours)}</td><td data-l="Setup/report">${h2(r.setup_report_hours)}</td><td data-l="Keywords" class="s">${esc((r.keywords||[]).join(', '))}</td></tr>`).join('')}</tbody></table></div>`;
+ const RC=[['hourly_rate','Rate / hr'],['ot_rate','OT rate / hr'],['travel_rate','Travel rate / hr'],['unit_price','Unit price']];
+ const stdTable=rows=>{const rc=RC.filter(([k])=>rows.some(r=>r[k]!=null&&r[k]!==''));return `<div class="tw"><table><thead><tr><th>Category</th><th>Task</th><th>Unit</th><th>Reg</th><th>OT</th><th>Travel</th><th>Setup/report</th>${rc.map(([,l])=>`<th>${l}</th>`).join('')}<th>Keywords</th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="Category">${esc(r.category)}</td><td data-l="Task">${esc(r.task)}</td><td data-l="Unit">${esc(r.unit)}</td><td data-l="Reg">${h2(r.regular_hours)}</td><td data-l="OT">${h2(r.overtime_hours)}</td><td data-l="Travel">${h2(r.travel_hours)}</td><td data-l="Setup/report">${h2(r.setup_report_hours)}</td>${rc.map(([k,l])=>`<td data-l="${l}">${E.money(r[k])}</td>`).join('')}<td data-l="Keywords" class="s">${esc((r.keywords||[]).join(', '))}</td></tr>`).join('')}</tbody></table></div>`};
  /* ---------- saving: manual button plus autosave about 2 seconds after a change ---------- */
  const stText=()=>st.s==='saving'?'Saving...':st.s==='saved'?'Saved'+(st.at?' '+tCT(st.at):''):st.s==='error'?'Not saved: '+st.msg:st.s==='off'?'Name the estimate to turn on autosave':st.s==='dirty'?'Changes not saved yet':'';
  const paint=()=>{const e=document.getElementById('eq_state');if(e){e.textContent=stText();e.className='s eqstate '+st.s}};
@@ -295,7 +327,7 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
   if(saving){again=true;return}saving=true;st={s:'saving'};paint();
   try{for(const [arr,kind] of [[pending,'scope'],[pendingPrints,'prints']]){while(arr.length){const f=arr[0];const path=Auth.uid+'/'+ts()+'-'+(kind==='prints'?'print':'scope')+'-'+safe(f.name);await Auth.est.upload(path,f);
      q.scope_files=[...(q.scope_files||[]),{name:f.name.slice(0,200),path,size:f.size,kind}];(((q.prints_check||{}).files)||[]).forEach(x=>{if(kind==='prints'&&x.name===f.name.slice(0,200)&&!x.path)x.path=path});arr.shift()}}
-   const lines=q.lines.map(({id,_new,...l})=>({...l,task:E.noDollars(l.task),source:E.noDollars(l.source),...(E.tagsOf(l).length?{tags:E.tagsOf(l).map(E.cleanTag)}:{})}));
+   const lines=q.lines.map(({id,_new,...l})=>({...l,task:String(l.task??'').trim(),source:String(l.source??'').trim(),...(E.tagsOf(l).length?{tags:E.tagsOf(l).map(E.cleanTag)}:{})}));
    const id=await Auth.est.save({id:q.id||undefined,name:q.name.slice(0,200),job_name:(q.job_name||'').slice(0,200),status:q.status,notes:q.notes||'',lines,totals:E.totals(lines),scope_files:q.scope_files||[],prints_check:q.prints_check||{},standard_sheet_id:q.standard_sheet_id||(sheet&&sheet.id)||null});
    if(cur===q)q.id=id;st={s:'saved',at:new Date().toISOString()};paint();return true}
   catch(e){st={s:'error',msg:e.message};paint();if(!auto)say('Failed: '+e.message);return false}
@@ -303,7 +335,7 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
  /* ---------- editor ---------- */
  function tagRow(l,i){if(!Array.isArray(l.tags))return '';const T=E.tagsOf(l),n=T.length,multi=E.multiFile(l),q=+l.qty||0;
   const note=n&&q!==n?`<span class="warnl">Qty is ${esc(q)} but ${n} tag name${n===1?' is':'s are'} listed.</span> <button type="button" class="sec sm tg_sync">Set qty to ${n}</button>`:'';
-  return `<tr class="tagrow" data-ti="${i}"><td colspan="10"><div class="tgh s"><b>Tag names (${n})</b>${n?' as read from the prints. Edit, remove or add names. Qty follows the count unless you set it by hand.':' Add the equipment names for this line.'} ${note}</div>
+  return `<tr class="tagrow" data-ti="${i}"><td colspan="14"><div class="tgh s"><b>Tag names (${n})</b>${n?' as read from the prints. Edit, remove or add names. Qty follows the count unless you set it by hand.':' Add the equipment names for this line.'} ${note}</div>
    <div class="tgs">${T.map((t,k)=>`<span class="tg${t.u?' u':''}" data-k="${k}"><input class="tg_n" value="${esc(t.n)}" size="${Math.max(6,Math.min(18,String(t.n).length+1))}" aria-label="Tag name"><i class="tg_p">${esc(E.pgShort(t.pg,multi)||'by hand')}</i>${t.u?'<b class="tg_f" title="The OCR was not sure about this name. Check it against the print, then edit it if needed.">check</b>':''}<button type="button" class="tg_x" aria-label="Remove tag ${esc(t.n)}">×</button></span>`).join('')}
     <span class="tg add"><input class="tg_new" placeholder="Add a tag" size="9" aria-label="New tag name"><button type="button" class="sec sm tg_add">Add</button></span></div></td></tr>`}
  function printsPanel(q){const pc=q.prints_check||{};const files=pc.files||[];if(!files.length)return '';
@@ -322,7 +354,11 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
    ${R.covered.length?`<details class="fold" open><summary>Covered (${R.covered.length})</summary><ul class="pcov">${R.covered.map(r=>`<li>${esc(r.label)}: prints ${esc(cnt(r))}, estimate ${esc(r.quoteQty)}${attachBox(r)}</li>`).join('')}</ul></details>`:''}
    ${R.ignored.length?`<details class="fold"><summary>Ignored (${R.ignored.length})</summary>${R.ignored.map(r=>`<div class="row" data-cat="${r.cat}">${esc(r.label)} <button type="button" class="sec sm p_unign">Undo</button></div>`).join('')}</details>`:''}
    <p class="s">Read ${files.length} print file(s)${pc.ran_at?' on '+esc(tCT(pc.ran_at)):''}. ${esc(files.map(f=>f.name+': '+f.pages+' page(s)'+(f.ocr&&f.ocr.length?', OCR on '+f.ocr.length:'')+(f.skipped&&f.skipped.length?', '+f.skipped.length+' scanned page(s) skipped (OCR limit)':'')+(f.note?' '+f.note:'')).join('; '))}</p></div>`}
- function editor(box){const q=cur;boxRef=box;const T=E.totals(q.lines);const jobs=jobsFn();
+ const DOL=[['hourly','Rate / hr'],['ot','OT rate / hr'],['travel','Travel rate / hr'],['unit_price','Unit price']];
+ function dolCols(q){const L=q.lines||[];const has=k=>L.some(l=>l.rate&&E.numOrNull(l.rate[k])!=null)||std.some(x=>E.numOrNull(x[k==='hourly'?'hourly_rate':k==='ot'?'ot_rate':k==='travel'?'travel_rate':'unit_price'])!=null);
+  const c=DOL.filter(([k])=>has(k));return c.length||E.anyRates(L)?[...c,['amount','Amount']]:[]}
+ const dolTotal=q=>E.r2((q.lines||[]).reduce((s,l)=>s+(E.lineAmount(l)||0),0));
+ function editor(box){const q=cur;boxRef=box;const T=E.totals(q.lines);const jobs=jobsFn();const DC=dolCols(q);const DT=dolTotal(q);
   const sf=scopeFilesOf(q),pf=printFilesOf(q);
   box.innerHTML=`<div class="hr-tools"><button type="button" class="sec" id="eq_back">Back to estimates</button><span id="eq_state" class="s eqstate ${st.s}">${esc(stText())}</span></div>
    <h2>${q.id?'Edit estimate':'New estimate'}</h2>${q.id&&q.last_edited_name?`<p class="s">Last edited by ${esc(q.last_edited_name)}, ${esc(tCT(q.updated_at))}</p>`:''}
@@ -331,14 +367,14 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
     <label class="fl"><span>Status</span><select id="eq_status" data-plain><option value="draft" ${q.status!=='final'?'selected':''}>Draft</option><option value="final" ${q.status==='final'?'selected':''}>Final</option></select></label></div>
    <div class="dropz eq_dz" tabindex="0" role="button"><b>Drop the job scope</b><span>pdf, docx, xlsx, csv or txt. Line items with quantities are pulled out and matched to the master sheet${sheet?'':' (no master sheet yet, so hours stay blank)'}.</span><input type="file" multiple accept=".pdf,.docx,.xlsx,.xls,.csv,.txt" hidden></div>
    <div id="eq_files" class="s">${[...sf.map(f=>`<a href="#" class="eq_f" data-p="${esc(f.path)}">${esc(f.name)}</a>`),...pending.map(f=>esc(f.name)+' (saved with the estimate)')].join(' · ')}</div>
-   <div class="tw"><table class="eqt"><thead><tr><th>Task</th><th>Qty</th><th>Unit</th><th>Reg / unit</th><th>OT / unit</th><th>Travel / unit</th><th>Setup, report / unit</th><th>Total hrs</th><th>Match</th><th></th></tr></thead><tbody>
+   <div class="tw"><table class="eqt"><thead><tr><th>Task</th><th>Qty</th><th>Unit</th><th>Reg / unit</th><th>OT / unit</th><th>Travel / unit</th><th>Setup, report / unit</th><th>Total hrs</th>${DC.map(([,l])=>`<th>${l}</th>`).join('')}<th>Match</th><th></th></tr></thead><tbody>
    ${q.lines.map((l,i)=>`<tr data-i="${i}" class="${l.flag?'flagged':''}${l._new?' added':''}"><td data-l="Task"><input class="e_task" value="${esc(l.task)}">${l.source&&l.source!==l.task?`<div class="s">From: ${esc(l.source)}</div>`:''}${Array.isArray(l.tags)?'':'<button type="button" class="lnk tg_start">Add tag names</button>'}</td>
      <td data-l="Qty"><input class="e_qty" type="number" min="0" step="1" value="${esc(l.qty)}"></td><td data-l="Unit"><input class="e_unit" value="${esc(l.unit||'each')}"></td>
      ${['reg','ot','tr','sr'].map(k=>`<td data-l="${{reg:'Reg',ot:'OT',tr:'Travel',sr:'Setup, report'}[k]} / unit"><input class="e_h" data-k="${k}" type="number" min="0" step="0.25" value="${esc((l.per||{})[k]??'')}"></td>`).join('')}
-     <td data-l="Total hrs"><b>${h2(E.lineTotal(l))}</b></td><td data-l="Match" class="s">${l.std?'Standard: '+esc(l.std.task):'Manual'}${l.flag?`<div class="warnl">${esc(l.flag)}</div>`:''}</td>
-     <td><button type="button" class="sec sm danger e_rm">Remove</button></td></tr>${tagRow(l,i)}`).join('')||'<tr><td colspan="10" class="s">No lines yet. Drop a scope or add a line.</td></tr>'}
-   </tbody><tfoot><tr><td colspan="3"><b>Totals</b>${T.blank?` <span class="pill amber">${T.blank} line(s) with no hours</span>`:''}</td><td><b>${h2(T.reg)}</b></td><td><b>${h2(T.ot)}</b></td><td><b>${h2(T.tr)}</b></td><td><b>${h2(T.sr)}</b></td><td><b>${h2(T.total)}</b></td><td colspan="2"></td></tr></tfoot></table></div>
-   <div class="kpis"><div class="kpi"><b>${h2(T.total)}</b><span>total hours</span></div><div class="kpi"><b>${h2(T.reg)}</b><span>regular</span></div><div class="kpi"><b>${h2(T.ot)}</b><span>overtime</span></div><div class="kpi"><b>${h2(T.tr)}</b><span>travel</span></div><div class="kpi"><b>${h2(T.sr)}</b><span>setup and report</span></div></div>
+     <td data-l="Total hrs"><b>${h2(E.lineTotal(l))}</b></td>${DC.map(([k,lb])=>k==='amount'?`<td data-l="Amount" class="amt"><b>${E.money(E.lineAmount(l))}</b></td>`:`<td data-l="${lb}"><input class="e_rate" data-k="${k}" type="number" min="0" step="0.01" value="${esc(l.rate&&l.rate[k]!=null?l.rate[k]:'')}"></td>`).join('')}<td data-l="Match" class="s">${l.std?'Standard: '+esc(l.std.task):'Manual'}${l.flag?`<div class="warnl">${esc(l.flag)}</div>`:''}</td>
+     <td><button type="button" class="sec sm danger e_rm">Remove</button></td></tr>${tagRow(l,i)}`).join('')||`<tr><td colspan="${10+DC.length}" class="s">No lines yet. Drop a scope or add a line.</td></tr>`}
+   </tbody><tfoot><tr><td colspan="3"><b>Totals</b>${T.blank?` <span class="pill amber">${T.blank} line(s) with no hours</span>`:''}</td><td><b>${h2(T.reg)}</b></td><td><b>${h2(T.ot)}</b></td><td><b>${h2(T.tr)}</b></td><td><b>${h2(T.sr)}</b></td><td><b>${h2(T.total)}</b></td>${DC.map(([k])=>k==='amount'?`<td class="amt"><b>${E.money(DT)}</b></td>`:'<td></td>').join('')}<td colspan="2"></td></tr></tfoot></table></div>
+   <div class="kpis"><div class="kpi"><b>${h2(T.total)}</b><span>total hours</span></div><div class="kpi"><b>${h2(T.reg)}</b><span>regular</span></div><div class="kpi"><b>${h2(T.ot)}</b><span>overtime</span></div><div class="kpi"><b>${h2(T.tr)}</b><span>travel</span></div><div class="kpi"><b>${h2(T.sr)}</b><span>setup and report</span></div>${DC.length?`<div class="kpi money"><b>${E.money(DT)}</b><span>dollar subtotal</span></div><div class="kpi money"><b>${E.money(DT)}</b><span>grand total</span></div>`:''}</div>
    <details class="fold prints" open><summary>Prints check</summary>
     <div class="dropz ep_dz" tabindex="0" role="button"><b>Drop prints</b><span>One-lines, three-lines, elevations and schedules (PDF, PNG or JPG). The software looks for equipment the estimate may have missed.</span><input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp" hidden></div>
     <div id="ep_prog" class="s">${esc(progress)}</div>
@@ -347,18 +383,19 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
    <label class="fl q"><span>Notes</span><textarea id="eq_notes" rows="2">${esc(q.notes||'')}</textarea></label>
    <div class="row ibtns"><button type="button" class="sec" id="eq_add">Add line</button>${sheet?'<button type="button" class="sec" id="eq_fill">Fill blank lines from master sheet</button>':''}
     <button type="button" id="eq_save">Save estimate</button><button type="button" class="sec" id="eq_pdf">Export PDF</button><button type="button" class="sec" id="eq_xlsx">Export Excel</button><button type="button" class="sec" id="eq_csv">Export CSV</button></div>
-   <p class="s">Hours only. No rates or dollars are used or stored. Changes save automatically about 2 seconds after you stop editing.</p>`;
+   <p class="s">${E.anyRates(q.lines)?'Amounts use the rates on each line. ':''}OT and travel hours are left blank. Fill them in only if a job needs them. Changes save automatically about 2 seconds after you stop editing.</p>`;
   q.lines.forEach(l=>{delete l._new});
-  const $=s=>box.querySelector(s);const keep=()=>{q.name=$('#eq_name').value.trim();q.job_name=$('#eq_job').value.trim();q.status=$('#eq_status').value;q.notes=E.noDollars($('#eq_notes').value)};
+  const $=s=>box.querySelector(s);const keep=()=>{q.name=$('#eq_name').value.trim();q.job_name=$('#eq_job').value.trim();q.status=$('#eq_status').value;q.notes=$('#eq_notes').value};
   const changed=()=>{keep();dirty()};
   $('#eq_back').onclick=async()=>{keep();if(timer||st.s==='dirty'){if(q.name)await doSave(true);else if((q.lines.length||pending.length)&&!confirm('This estimate has no name, so it was not saved. Leave anyway?'))return}cur=null;pending=[];pendingPrints=[];list(box)};
   ['#eq_name','#eq_job','#eq_status','#eq_notes'].forEach(s=>$(s).onchange=changed);
   box.querySelectorAll('tr[data-i]').forEach(tr=>{const l=q.lines[+tr.dataset.i];
-   tr.querySelector('.e_task').onchange=e=>{l.task=E.noDollars(e.target.value);if(!l.std&&sheet){E.fill(l,std)}changed();editor(box)};
+   tr.querySelector('.e_task').onchange=e=>{l.task=e.target.value.trim();if(!l.std&&sheet){E.fill(l,std)}changed();editor(box)};
    tr.querySelector('.e_qty').onchange=e=>{l.qty=Math.max(0,+e.target.value||0);if(E.tagsOf(l).length)l.qty_manual=l.qty!==E.tagsOf(l).length;l.flag=(l.flag||'').replace(/(quantity not stated|count not clear on prints), set to 1(; )?/,'');changed();editor(box)};
-   tr.querySelector('.e_unit').onchange=e=>{l.unit=E.noDollars(e.target.value)||'each';changed()};
+   tr.querySelector('.e_unit').onchange=e=>{l.unit=e.target.value.trim()||'each';changed()};
    tr.querySelectorAll('.e_h').forEach(inp=>inp.onchange=e=>{const v=e.target.value===''?null:Math.max(0,+e.target.value);l.per={...(l.per||{}),[inp.dataset.k]:v};if(l.std){l.match='edited';l.std={...l.std,edited:true}}
     if(['reg','ot','tr','sr'].some(k=>l.per[k]!=null))l.flag=(l.flag||'').replace(/(^|; )no standard hours[^;]*/,'').replace(/^; /,'');changed();editor(box)});
+   tr.querySelectorAll('.e_rate').forEach(inp=>inp.onchange=e=>{const v=e.target.value===''?null:Math.max(0,+e.target.value||0);l.rate={...(l.rate||{}),[inp.dataset.k]:v,edited:true};changed();editor(box)});
    tr.querySelector('.e_rm').onclick=()=>{q.lines.splice(+tr.dataset.i,1);changed();editor(box)};
    const ts=tr.querySelector('.tg_start');if(ts)ts.onclick=()=>{keep();l.tags=[];editor(box);const r=box.querySelector(`tr.tagrow[data-ti="${tr.dataset.i}"] .tg_new`);if(r)r.focus()}});
   box.querySelectorAll('tr.tagrow').forEach(tr=>{const l=q.lines[+tr.dataset.ti];const T=l.tags;
@@ -369,7 +406,7 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
    tr.querySelector('.tg_add').onclick=add;tr.querySelector('.tg_new').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add()}};
    const sy=tr.querySelector('.tg_sync');if(sy)sy.onclick=()=>{keep();l.qty=T.length;l.qty_manual=false;dirty();editor(box)}});
   $('#eq_add').onclick=()=>{keep();q.lines.push(blankLine());dirty();editor(box);const t=box.querySelectorAll('.e_task');if(t.length)t[t.length-1].focus()};
-  const fb=$('#eq_fill');if(fb)fb.onclick=()=>{keep();let n=0;q.lines.forEach(l=>{if(['reg','ot','tr','sr'].every(k=>(l.per||{})[k]==null)){E.fill(l,std);if(l.std)n++}});say(n+' line(s) filled');dirty();editor(box)};
+  const fb=$('#eq_fill');if(fb)fb.onclick=()=>{keep();let n=0;q.lines.forEach(l=>{if(['reg','sr'].every(k=>(l.per||{})[k]==null)){E.fill(l,std);if(l.std)n++}});say(n+' line(s) filled');dirty();editor(box)};
   box.querySelectorAll('.eq_f').forEach(a=>a.onclick=async e=>{e.preventDefault();try{window.open(await Auth.est.fileUrl(a.dataset.p),'_blank','noopener')}catch(x){say('Failed: '+x.message)}});
   const dz=$('.eq_dz'),inp=dz.querySelector('input');dz.onclick=()=>inp.click();dzFx(dz);
   const take=async files=>{keep();let added=0;const bad=[];
@@ -405,23 +442,27 @@ const Estimates=(typeof window==='undefined')?null:(()=>{
    const row=[...R.misses,...R.covered,...R.ignored].find(r=>r.cat===cat);if(!row)return;const l=row.matchLines[+sp.querySelector('.p_sel').value||0];if(!l)return;E.attachTags(l,row);l._new=true;say('Tag names attached: '+row.label);dirty();editor(box)});
   box.querySelectorAll('.p_unign').forEach(b=>b.onclick=()=>pcIgn(b.closest('[data-cat]').dataset.cat,false));
   $('#eq_save').onclick=async()=>{keep();const b=$('#eq_save');b.disabled=true;const ok=await doSave(false);if(ok){say('Estimate saved');editor(box)}else b.disabled=false};
-  const rows=()=>q.lines.map(l=>[l.task,l.qty,l.unit||'each',...['reg','ot','tr','sr'].map(k=>(l.per||{})[k]??''),E.lineTotal(l),l.std?'Standard: '+l.std.task:'Manual',l.flag||'',E.tagsText(l)]);
-  const rowsX=()=>q.lines.flatMap(l=>{const m=E.multiFile(l);return [[l.task,l.qty,l.unit||'each',...['reg','ot','tr','sr'].map(k=>(l.per||{})[k]??''),E.lineTotal(l),l.std?'Standard: '+l.std.task:'Manual',l.flag||''],...E.tagsOf(l).map(t=>['      '+t.n,'','','','','','','',E.pgShort(t.pg,m)||'added by hand',t.u?'check this name':''])]});
-  const HEAD=['Task','Qty','Unit','Regular hrs per unit','OT hrs per unit','Travel hrs per unit','Setup and report hrs per unit','Total hrs','Match','Flag'];const HEADC=[...HEAD,'Tag names (page)'];
+  const dv=(l,k)=>k==='amount'?(E.lineAmount(l)??''):(l.rate&&l.rate[k]!=null?l.rate[k]:'');
+  const rows=()=>q.lines.map(l=>[l.task,l.qty,l.unit||'each',...['reg','ot','tr','sr'].map(k=>(l.per||{})[k]??''),E.lineTotal(l),l.std?'Standard: '+l.std.task:'Manual',l.flag||'',...DC.map(([k])=>k==='amount'?E.money(dv(l,k)):dv(l,k)),E.tagsText(l)]);
+  const rowsX=()=>q.lines.flatMap(l=>{const m=E.multiFile(l);return [[l.task,l.qty,l.unit||'each',...['reg','ot','tr','sr'].map(k=>(l.per||{})[k]??''),E.lineTotal(l),l.std?'Standard: '+l.std.task:'Manual',l.flag||'',...DC.map(([k])=>k==='amount'?E.money(dv(l,k)):dv(l,k))],...E.tagsOf(l).map(t=>['      '+t.n,'','','','','','','',E.pgShort(t.pg,m)||'added by hand',t.u?'check this name':''])]});
+  const HEAD=['Task','Qty','Unit','Regular hrs per unit','OT hrs per unit','Travel hrs per unit','Setup and report hrs per unit','Total hrs','Match','Flag'];const HEADC=[...HEAD,...DC.map(([,l])=>l),'Tag names (page)'];const HEADX=[...HEAD,...DC.map(([,l])=>l)];
+  const dtot=()=>DC.length?['Dollar total',E.money(dolTotal(q))]:[];
+  const anyH=k=>q.lines.some(l=>(l.per||{})[k]!=null&&(l.per||{})[k]!=='');
+  const tcell=(t,k)=>['ot','tr'].includes(k)&&!anyH(k)?'':t[k];
   const fname=()=>'powerwave_estimate_'+(q.name||'untitled').replace(/[^A-Za-z0-9]+/g,'_').slice(0,60);
   $('#eq_csv').onclick=()=>{keep();const t=E.totals(q.lines);const cq=v=>{const s=String(v??'');return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
-   const csv=[['Estimate',q.name],['Job',q.job_name],[],HEADC,...rows(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]].map(r=>r.map(cq).join(',')).join('\n');
+   const csv=[['Estimate',q.name],['Job',q.job_name],[],HEADC,...rows(),[],['Totals','','',t.reg,tcell(t,'ot'),tcell(t,'tr'),t.sr,t.total],...(DC.length?[[],dtot()]:[])].map(r=>r.map(cq).join(',')).join('\n');
    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=fname()+'.csv';a.click()};
   $('#eq_xlsx').onclick=async()=>{keep();const X=await Intake.xlsx();const t=E.totals(q.lines);
-   const ws=X.utils.aoa_to_sheet([['Powerwave Services estimate (hours only)'],['Estimate',q.name],['Job',q.job_name],['Status',q.status],['Date',new Date().toISOString().slice(0,10)],[],HEAD,...rowsX(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]]);
+   const ws=X.utils.aoa_to_sheet([[DC.length?'Powerwave Services estimate':'Powerwave Services estimate (hours only)'],['Estimate',q.name],['Job',q.job_name],['Status',q.status],['Date',new Date().toISOString().slice(0,10)],[],HEADX,...rowsX(),[],['Totals','','',t.reg,tcell(t,'ot'),tcell(t,'tr'),t.sr,t.total],...(DC.length?[[],dtot()]:[])]);
    ws['!cols']=[{wch:48},{wch:6},{wch:8},{wch:12},{wch:12},{wch:12},{wch:14},{wch:10},{wch:30},{wch:36}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,'Estimate');X.writeFile(wb,fname()+'.xlsx')};
   $('#eq_pdf').onclick=()=>{keep();const t=E.totals(q.lines);const w=window.open('','_blank');if(!w)return say('Allow pop-ups to export the PDF');
    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(fname())}</title><style>body{font:12px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0 0 4px}
     table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #bbb;padding:4px 6px;text-align:left;vertical-align:top}th{background:#eef2f7}td.n{text-align:right}tfoot td{font-weight:bold}.m{color:#555}tr.tg td{border-top:0;color:#333;font-size:11px}td.ind{padding-left:28px}@page{margin:14mm}</style></head><body>
-    <h1>Powerwave Services estimate</h1><div class="m">${esc(q.name)}${q.job_name?' · Job: '+esc(q.job_name):''} · ${esc(q.status)} · ${new Date().toLocaleDateString('en-US')}</div><div class="m">Hours only. Rates and dollars are not included.</div>
-    <table><thead><tr><th>Task</th><th>Qty</th><th>Unit</th><th>Reg / unit</th><th>OT / unit</th><th>Travel / unit</th><th>Setup, report / unit</th><th>Total hrs</th></tr></thead><tbody>
-    ${q.lines.map(l=>`<tr><td>${esc(l.task)}${l.flag?`<div class="m">${esc(l.flag)}</div>`:''}</td><td class="n">${esc(l.qty)}</td><td>${esc(l.unit||'each')}</td>${['reg','ot','tr','sr'].map(k=>`<td class="n">${h2((l.per||{})[k])}</td>`).join('')}<td class="n">${h2(E.lineTotal(l))}</td></tr>${E.tagsOf(l).length?`<tr class="tg"><td colspan="8" class="ind">Tag names (${E.tagsOf(l).length}): ${esc(E.tagsText(l))}</td></tr>`:''}`).join('')}</tbody>
-    <tfoot><tr><td colspan="3">Totals</td><td class="n">${h2(t.reg)}</td><td class="n">${h2(t.ot)}</td><td class="n">${h2(t.tr)}</td><td class="n">${h2(t.sr)}</td><td class="n">${h2(t.total)}</td></tr></tfoot></table>
+    <h1>Powerwave Services estimate</h1><div class="m">${esc(q.name)}${q.job_name?' · Job: '+esc(q.job_name):''} · ${esc(q.status)} · ${new Date().toLocaleDateString('en-US')}</div><div class="m">${DC.length?'Admin only. Includes rates and amounts.':'Hours only. No rates on this estimate.'}</div>
+    <table><thead><tr><th>Task</th><th>Qty</th><th>Unit</th><th>Reg / unit</th><th>OT / unit</th><th>Travel / unit</th><th>Setup, report / unit</th><th>Total hrs</th>${DC.map(([,l])=>`<th>${l}</th>`).join('')}</tr></thead><tbody>
+    ${q.lines.map(l=>`<tr><td>${esc(l.task)}${l.flag?`<div class="m">${esc(l.flag)}</div>`:''}</td><td class="n">${esc(l.qty)}</td><td>${esc(l.unit||'each')}</td>${['reg','ot','tr','sr'].map(k=>`<td class="n">${h2((l.per||{})[k])}</td>`).join('')}<td class="n">${h2(E.lineTotal(l))}</td>${DC.map(([k])=>`<td class="n">${k==='amount'?E.money(E.lineAmount(l)):(l.rate&&l.rate[k]!=null?E.money(l.rate[k]):'')}</td>`).join('')}</tr>${E.tagsOf(l).length?`<tr class="tg"><td colspan="${8+DC.length}" class="ind">Tag names (${E.tagsOf(l).length}): ${esc(E.tagsText(l))}</td></tr>`:''}`).join('')}</tbody>
+    <tfoot><tr><td colspan="3">Totals</td><td class="n">${h2(t.reg)}</td><td class="n">${anyH('ot')?h2(t.ot):''}</td><td class="n">${anyH('tr')?h2(t.tr):''}</td><td class="n">${h2(t.sr)}</td><td class="n">${h2(t.total)}</td>${DC.map(([k])=>k==='amount'?`<td class="n">${E.money(dolTotal(q))}</td>`:'<td></td>').join('')}</tr></tfoot></table>
     ${q.notes?`<p><b>Notes:</b> ${esc(q.notes)}</p>`:''}<script>window.onload=()=>setTimeout(()=>window.print(),200)<\/script></body></html>`);w.document.close()}}
  return {view,open,startFor,setJobs:f=>{jobsFn=f},reset:()=>{cur=null;pending=[];pendingPrints=[]},NOTE,_state:()=>({cur,st})};
 })();

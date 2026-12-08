@@ -209,3 +209,5 @@ tr.r-recal, .crd.r-recal{box-shadow:inset 4px 0 0 #c62828}
 .lnk{background:none;border:0;color:#2a62a8;padding:0;margin:.15rem 0 0;font-size:.78rem;text-decoration:underline;cursor:pointer;display:block;min-width:0}
 .pcatt{display:inline-block;margin-left:.4rem}.pcatt select{max-width:11rem;font-size:.8rem}
 @media (max-width:900px){.eqt tr.tagrow{margin-top:-10px;border-radius:0 0 12px 12px;background:#f6f9fd}.eqt tr.tagrow td{display:block;padding:.1rem 0 .4rem}.eqt tr.tagrow td::before{display:none}}
+.eqt td.amt,.kpi.money b{white-space:nowrap}.kpi.money{border-color:#9fc7a8;background:#f1f8f2}
+.eqt .e_rate{min-width:4.5rem}

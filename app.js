@@ -478,7 +478,7 @@ function fromHash(){const h=decodeURIComponent(location.hash.slice(1));let m;
 
 /* ---------- tabs ---------- */
 const TABS=[['myeq','My Equipment'],['rentals','Live Rentals'],['equipment','Equipment'],['tech','Tech Assignments'],['certsneeded','Certs Needed'],
- ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['search','Global Search'],['spend','Rental Spend'],['estimates','Estimates'],['hr','HR'],['admin','Admin'],['account','Account']];
+ ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['spend','Rental Spend'],['estimates','Estimates'],['hr','HR'],['admin','Admin'],['account','Account']];
 const techOnly=()=>!!(Auth.live&&Auth.role==='user'&&!Auth.isAdmin);
 const myTechName=()=>{const em=String(Auth.email||'').trim().toLowerCase();return (D&&D.tech_emails&&D.tech_emails[em])||null};
 let tab=(location.hash||'#myeq').slice(1);if(/=/.test(tab))tab='myeq';if(tab==='users')tab='admin';if(tab==='rentals'&&!(location.hash||'').slice(1))tab='myeq';
@@ -526,7 +526,7 @@ const groupOrders=(title,L)=>{const nos=[...new Set(L.map(r=>r.Order))].map(n=>O
  openPanel(title,`<p class="s">${nos.length} orders · tap one for detail</p>${nos.map(x=>`<div class="line"><div class="lt">${oLink(x.no)} <span class="s">${fD(x.date)}</span> <b style="float:right">${usd(x.total)}</b></div><div class="lm">${esc(x.who)} · ${esc(x.where)}</div></div>`).join('')}`)};
 
 const V={
- estimates(){if(!Auth.isAdmin){app.innerHTML='<p class="warn">Admins only.</p>';return}const d=document.createElement('div');d.className='hd';d.innerHTML='<h1>Estimates</h1><span class="s">Hours only estimates</span>';app.append(d);
+ estimates(){if(!Auth.isAdmin){app.innerHTML='<p class="warn">Admins only.</p>';return}const d=document.createElement('div');d.className='hd';d.innerHTML='<h1>Estimates</h1><span class="s">Estimates (admin only)</span>';app.append(d);
   Estimates.setJobs(()=>[...new Set(((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job).filter(j=>j&&j!=='Unassigned'))].sort());Estimates.view(app)},
  rentals(){head('Live Rentals');
   const on=R.filter(isOn),now=TODAY(),yr=String(now.getFullYear()),ym=yr+'-'+String(now.getMonth()+1).padStart(2,'0');
@@ -688,9 +688,8 @@ const V={
    cols:[{k:'Order Number',label:'Order',html:r=>oLink(r['Order Number'])},{k:'Order Date',label:'Date'},{k:'Ordered By',label:'Who',html:r=>who(r['Ordered By'])},{k:'Shipping Address',label:'Where'},{k:'Order Status',label:'Status'}],
    filters:[{k:'Order Status',label:'Status'},{k:'Ordered By',label:'Who'}]}));
  },
- search(){head('Global Search');const q=document.getElementById('gq').value.trim();
-  const box=document.createElement('div');box.innerHTML=`<div class="bar"><input type="search" id="gs" placeholder="${isSoftware()?'Unit, serial, tech, or model…':'Type anything: unit, serial, tech, order #, model…'}" value="${esc(q)}"></div><div id="gres"></div>`;app.append(box);
-  const inp=box.querySelector('#gs');inp.oninput=()=>{document.getElementById('gq').value=inp.value;gsearch(inp.value)};gsearch(q);inp.focus();
+ search(){head('Search results');const q=document.getElementById('gq').value.trim();
+  const box=document.createElement('div');box.innerHTML=`<p class="s" id="gsfrom">Results for the search box at the top of the page.</p><div id="gres"></div>`;app.append(box);gsearch(q);
  },
 
 
@@ -926,8 +925,11 @@ function gsearch(q){const el=document.getElementById('gres');if(!el)return;const
   html+=`<h3>${esc(name)} <span class="s">(${hits.length})</span></h3>`+hits.slice(0,25).map((r,i)=>`<div class="hit" data-g="${id}" data-i="${i}">${linkOrders(lab(r))}</div>`).join('')+(hits.length>25?`<p class="s">+${hits.length-25} more - refine the search</p>`:'')}
  el.innerHTML=total?html:'<p>No matches.</p>';
  el.querySelectorAll('.hit').forEach(h=>h.onclick=e=>{if(e.target.closest('a.ord'))return;const [hits,open]=map[h.dataset.g];open(hits[+h.dataset.i])})}
-document.getElementById('gq').addEventListener('input',e=>{if(techOnly())return;if(tab!=='search'){tab='search';render()}else gsearch(e.target.value);const g=document.getElementById('gs');if(g&&document.activeElement!==e.target)g.value=e.target.value});
-document.getElementById('gq').addEventListener('keydown',e=>{if(techOnly())return;if(e.key==='Enter'){tab='search';render()}});
+let tabBeforeSearch=null;
+function openSearch(){if(tab!=='search'){tabBeforeSearch=tab;tab='search';if(location.hash!=='#search')history.replaceState(null,'','#search');render()}}
+function closeSearch(){const gq=document.getElementById('gq');gq.value='';const back=tabBeforeSearch&&tabBeforeSearch!=='search'?tabBeforeSearch:'myeq';tabBeforeSearch=null;tab=back;history.replaceState(null,'','#'+back);render()}
+document.getElementById('gq').addEventListener('input',e=>{if(techOnly())return;if(e.target.value.trim())openSearch();if(tab==='search'){if(!e.target.value.trim())closeSearch();else gsearch(e.target.value)}});
+document.getElementById('gq').addEventListener('keydown',e=>{if(techOnly())return;if(e.key==='Enter'&&e.target.value.trim()){openSearch();gsearch(e.target.value)}if(e.key==='Escape')closeSearch()});
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);const w=narrow();rz=setTimeout(()=>{if(w!==window._nw){window._nw=w;if(D)render()}},200)});
 
 (async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{})])}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
