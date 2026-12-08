@@ -187,3 +187,8 @@ tr.r-recal, .crd.r-recal{box-shadow:inset 4px 0 0 #c62828}
 .warnl{color:#8a5a00}.ok{color:#1d6b33}
 .irows tr.off td{opacity:.55}.irows input.rp,.irows input.rj{min-width:9rem}
 .ibtns{margin:.6rem 0;align-items:center}.hrintake{margin-bottom:1rem}
+/* Estimates */
+.estnote{background:#eef4fb;border:1px solid #c9d8ea;border-radius:10px;padding:.6rem .8rem;margin:.5rem 0}
+.estbox .dropz{margin:.5rem 0}
+.eqt input{width:100%;min-width:4.5rem;box-sizing:border-box}.eqt .e_task{min-width:14rem}
+.eqt tr.flagged td{background:#fffaf0}.eqt tfoot td{border-top:2px solid #8aa0bd}

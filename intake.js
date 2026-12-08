@@ -382,5 +382,5 @@ const Intake=(typeof window==='undefined')?null:(()=>{
     ${recent.length?`<details class="fold"><summary>Intake log (latest ${recent.length})</summary><div class="tw"><table><thead><tr><th>When</th><th>Who</th><th>File</th><th>Result</th><th>Summary</th></tr></thead><tbody>${recent.map(x=>`<tr><td data-l="When">${esc(new Date(x.created_at).toLocaleString('en-US',{dateStyle:'short',timeStyle:'short'}))}</td><td data-l="Who">${esc(x.user_name)}</td><td data-l="File">${esc(x.file_name)}</td><td data-l="Result">${esc(x.result.replace('_',' '))}</td><td data-l="Summary" class="s">${esc(x.summary)}</td></tr>`).join('')}</tbody></table></div></details>`:''}`;
    looks.querySelectorAll('.ires').forEach(b=>b.onclick=async()=>{try{await Auth.intake.resolve(b.closest('tr').dataset.id);drawLooks()}catch(e){toastI('Failed: '+e.message)}})}
   draw();return {add}}
- return {mount,overlay,applyRows,analyze}
+ return {mount,overlay,applyRows,analyze,pdfText,xlsx}
 })();

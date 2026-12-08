@@ -1,0 +1,206 @@
+'use strict';
+/* Estimates (admin only): drop a job scope, pull out the line items, build the quote in HOURS only (no rates or dollars).
+   A master hours sheet (estimate_standard_hours) fills hours automatically; saved quotes keep their own frozen copy of the hours. */
+const EstCore=(()=>{
+ const r2=n=>Math.round((+n||0)*100)/100;
+ const noDollars=s=>String(s??'').replace(/\$\s?-?[0-9][0-9,]*(\.[0-9]+)?/g,'').replace(/\s{2,}/g,' ').trim();
+ const EQUIP=/\b(breakers?|circuit breakers?|cb'?s|bkrs?|brkrs?|switchgear|transformers?|xfmrs?|xformers?|ttr|relays?|relaying|cts?|pts?|vts?|current transformers?|potential transformers?|cables?|vlf|hi-?pot|insulation resistance|megger|ground(ing)?|ground fault|gfp|batter(y|ies)|ups|reclosers?|regulators?|capacitors?|arresters?|surge|disconnects?|switch(es)?|fuses?|bus(way|duct|es)?|mcc'?s?|panelboards?|switchboards?|ats|transfer switch(es)?|generators?|gens?|motors?|vfds?|inverters?|meters?|metering|thermograph(y|ic)|infrared|ir scan|oil samples?|dga|sf6|vacuum|contact resistance|dlro|power factor|doble|winding resistance|timing|trip test|primary injection|secondary injection|commissioning|functional test(s|ing)?|sfra|partial discharge|load bank|substations?|collectors?|bess|pcs|combiners?|feeders?|rmus?|ring main|neta|acceptance test(s|ing)?|maintenance test(s|ing)?|lockout|startup|start-up|energiz(e|ation))\b/i;
+ const UNITWORD='(?:kv|kva|mva|va|v|a|amps?|hz|%|ft|feet|in|mm|kcmil|awg|ph|phase|w|kw|mw|mwh|kwh|kaic|ka|ohms?|°)';
+ const WORDS={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20};
+ function qtyOf(s){let m;
+  if((m=/\((\d{1,4})\)/.exec(s)))return [+m[1],s.replace(m[0],' ')];
+  if((m=/\b(?:qty|quantity)\.?\s*[:=]?\s*(\d{1,4})\b/i.exec(s)))return [+m[1],s.replace(m[0],' ')];
+  if((m=new RegExp('^\\s*(\\d{1,4})\\s*(?:x\\b|ea\\b\\.?|each\\b|pcs?\\b|-\\s)?\\s*(?!'+UNITWORD+'\\b)(?=[A-Za-z(])','i').exec(s))&&!new RegExp('^\\s*\\d{1,4}\\s*'+UNITWORD+'\\b','i').test(s))return [+m[1],s.slice(m[0].length)];
+  if((m=/\b(?:x\s?(\d{1,4})|(\d{1,4})\s?x)\b/i.exec(s)))return [+(m[1]||m[2]),s.replace(m[0],' ')];
+  if((m=new RegExp('\\b(\\d{1,4})\\s+(?!'+UNITWORD+'\\b)(?:[A-Za-z][\\w-]*\\s+){0,2}?'+EQUIP.source.replace(/^\\b|\\b$/g,''),'i').exec(s)))return [+m[1],s];
+  if((m=/[-,(]\s*(\d{1,4})\s*(?:ea|each|units?|pcs?)\.?\)?\s*$/i.exec(s)))return [+m[1],s.replace(m[0],' ')];
+  if((m=new RegExp('^\\s*('+Object.keys(WORDS).join('|')+')\\s+(?=[A-Za-z(])','i').exec(s)))return [WORDS[m[1].toLowerCase()],s.slice(m[0].length)];
+  return [null,s]}
+ function parseScope(text){const out=[];const seen=new Set();
+  const raw=String(text||'').replace(/\r/g,'').split(/\n|•|●|▪|;\s+(?=\(?\d|[A-Z])/);
+  for(let l of raw){l=l.replace(/\s+/g,' ').trim();if(l.length<3||l.length>220)continue;
+   l=l.replace(/^(?:[-*–·o]\s+|\d{1,2}\.\s+|[a-z][.)]\s+|[ivx]{1,4}[.)]\s+)/i,'').trim();
+   if(/scope of work|statement of work|^(scope|project|site|client|customer|location|date|prepared (by|for)|attn|re)\b\s*:?/i.test(l)&&!/\(\d+\)|\bqty\b/i.test(l))continue;
+   if(!EQUIP.test(l))continue;if(/^(page \d|copyright|terms|confidential)/i.test(l))continue;
+   const [q,rest]=qtyOf(l);let task=noDollars(rest).replace(/^[\s:,.-]+|[\s:,.-]+$/g,'').replace(/\s{2,}/g,' ');
+   if(!task||task.length<3)continue;const key=task.toLowerCase()+'|'+q;if(seen.has(key))continue;seen.add(key);
+   out.push({task:task.slice(0,160),source:l.slice(0,220),qty:q==null?1:q,flag:q==null?'quantity not stated, set to 1':''})}
+  return out}
+ /* ---------- master hours sheet ---------- */
+ const PAY=/pay|rate|wage|price|cost|amount|\$|dollar|usd|billing|bill\b|charge|gross|net\b|per ?diem|markup|margin|total \$/i;
+ const H={task:/^(task|tasks|description|item|test|tests|equipment|activity|scope|work item|line item|name)$/i,
+  reg:/^(hours?|hrs|std ?(hours|hrs)|standard ?(hours|hrs)|(hours|hrs) ?(per|\/) ?(unit|ea|each)|man ?hours|labor ?(hours|hrs)|reg(ular)?( ?(hours|hrs))?|st)$/i,
+  ot:/^(ot|o\/t|overtime)( ?(hours|hrs))?$/i,travel:/^(tt|travel)( ?(hours|hrs|time))?$/i,setup:/^(setup|set ?up|report(ing)?|setup ?\/ ?report|set ?up ?(and|&|\/) ?report|prep)( ?(hours|hrs))?$/i,
+  unit:/^(unit|uom|per|unit of measure)$/i,keywords:/^(keywords?|aliases?|match|also called|synonyms?)$/i,category:/^(category|type|group|class|section)$/i,notes:/^(notes?|comments?|remarks?)$/i};
+ const num=v=>{if(v==null||v==='')return 0;if(typeof v==='number')return v;const s=String(v).replace(/[^0-9.:-]/g,'');if(/^\d+:\d{2}$/.test(s)){const [h,m]=s.split(':');return +h+(+m)/60}const n=parseFloat(s);return isNaN(n)?NaN:n};
+ function parseMaster(sheets){const res={rows:[],dropped:new Set(),notes:[],format:''};
+  for(const sh of sheets){const A=sh.rows;let hi=-1,map=null;
+   for(let i=0;i<Math.min(A.length,30);i++){const m={};(A[i]||[]).forEach((c,j)=>{const h=String(c??'').replace(/[_\s]+/g,' ').trim();if(!h)return;
+     for(const k of ['task','reg','ot','travel','setup','unit','keywords','category','notes'])if(m[k]==null&&H[k].test(h)){m[k]=j;return}
+     if(PAY.test(h))(m.pay=m.pay||[]).push(j);else (m.other=m.other||[]).push(j)});
+    if(m.task!=null&&(m.reg!=null||m.ot!=null||m.travel!=null||m.setup!=null)){hi=i;map=m;break}}
+   if(hi<0)continue;res.format='Hours table on sheet '+sh.name;
+   [...(map.pay||[]),...(map.other||[])].forEach(j=>res.dropped.add(String(A[hi][j]).trim()));
+   for(let ri=hi+1;ri<A.length;ri++){const r=A[ri]||[];const task=noDollars(r[map.task]);if(!task)continue;
+    const g=k=>map[k]!=null?num(r[map[k]]):0;const reg=g('reg'),ot=g('ot'),tr=g('travel'),sr=g('setup');
+    if([reg,ot,tr,sr].some(x=>isNaN(x)||x<0||x>1000)){res.notes.push(`Row ${ri+1} (${task}): unreadable hours, skipped`);continue}
+    if(reg+ot+tr+sr<=0){res.notes.push(`Row ${ri+1} (${task}): no hours, skipped`);continue}
+    const kw=map.keywords!=null?String(r[map.keywords]??'').split(/[,;|\/]/).map(x=>noDollars(x)).filter(Boolean):[];
+    res.rows.push({task:task.slice(0,160),category:map.category!=null?noDollars(r[map.category]).slice(0,80):'',unit:map.unit!=null?(noDollars(r[map.unit])||'each').slice(0,30):'each',keywords:kw.slice(0,20),
+     regular_hours:r2(reg),overtime_hours:r2(ot),travel_hours:r2(tr),setup_report_hours:r2(sr),notes:map.notes!=null?noDollars(r[map.notes]).slice(0,200):''})}
+   if(res.rows.length)break}
+  res.dropped=[...res.dropped].filter(Boolean);return res}
+ /* ---------- matching ---------- */
+ const SYN={xfmr:'transformer',xfmrs:'transformer',xformer:'transformer',transformers:'transformer',bkr:'breaker',brkr:'breaker',bkrs:'breaker',cb:'breaker',cbs:'breaker',breakers:'breaker',
+  relays:'relay',relaying:'relay',cts:'ct',pts:'pt',vts:'vt',cables:'cable',batteries:'battery',gens:'generator',generators:'generator',motors:'motor',switches:'switch',meters:'meter',
+  thermography:'infrared',thermographic:'infrared',ir:'infrared',hipot:'hipot','hi-pot':'hipot',megger:'insulation',mccs:'mcc',reclosers:'recloser',arresters:'arrester',capacitors:'capacitor',inverters:'inverter',disconnects:'disconnect',fuses:'fuse'};
+ const STOP=new Set(['test','tests','testing','and','the','of','for','per','each','ea','with','to','a','an','on','in','perform','performing','all','new','existing','qty','unit','units','including','incl','at','or','by','as','be','will','is']);
+ function toks(s){const t=String(s||'').toLowerCase().replace(/(\d+(?:\.\d+)?)\s*(kv|kva|mva|kw|mw|a|v)\b/g,'$1$2').split(/[^a-z0-9.]+/).map(w=>w.replace(/\.+$/,'')).filter(Boolean)
+   .map(w=>SYN[w]||(w.length>4&&w.endsWith('s')&&!w.endsWith('ss')?w.slice(0,-1):w)).filter(w=>!STOP.has(w));return [...new Set(t)]}
+ function matchStd(task,std){const T=new Set(toks(task));const low=' '+String(task||'').toLowerCase()+' ';let best=[];
+  for(const s of std||[]){const S=toks(s.task);if(!S.length)continue;const ov=S.filter(w=>T.has(w)).length;let score=ov/S.length;
+   if((s.keywords||[]).some(k=>k&&low.includes(' '+String(k).toLowerCase().trim()+' ')||(k&&low.includes(String(k).toLowerCase().trim())&&String(k).trim().length>3)))score=Math.max(score,1);
+   if(score>=0.75)best.push({s,score,ov:Math.max(ov,score===1?S.length:ov)})}
+  if(!best.length)return {none:true};best.sort((a,b)=>b.score-a.score||b.ov-a.ov);
+  const top=best[0],tie=best.filter(b=>b.score===top.score&&b.ov===top.ov&&b.s.task!==top.s.task);
+  if(tie.length)return {ambiguous:[top.s.task,...tie.map(t=>t.s.task)]};return {std:top.s}}
+ function fill(line,std){const m=matchStd(line.task,std);
+  if(m.std){line.per={reg:+m.std.regular_hours||0,ot:+m.std.overtime_hours||0,tr:+m.std.travel_hours||0,sr:+m.std.setup_report_hours||0};line.std={id:m.std.id||'',task:m.std.task,unit:m.std.unit||'each'};line.unit=m.std.unit||line.unit||'each';line.match='standard';line.flag=(line.flag||'').replace(/(^|; )no standard hours[^;]*/,'').replace(/^; /,'')}
+  else{line.per=line.per||{reg:null,ot:null,tr:null,sr:null};line.std=null;line.match='manual';const why=m.ambiguous?'no standard hours (more than one match: '+m.ambiguous.slice(0,3).join(', ')+')':'no standard hours match, enter by hand';
+   line.flag=[line.flag,why].filter(Boolean).join('; ')}
+  return line}
+ function totals(lines){const t={reg:0,ot:0,tr:0,sr:0,total:0,lines:lines.length,blank:0};
+  lines.forEach(l=>{const q=+l.qty||0,p=l.per||{};const blank=['reg','ot','tr','sr'].every(k=>p[k]==null||p[k]==='');if(blank)t.blank++;
+   ['reg','ot','tr','sr'].forEach(k=>{t[k]+=q*(+p[k]||0)})});
+  ['reg','ot','tr','sr'].forEach(k=>t[k]=r2(t[k]));t.total=r2(t.reg+t.ot+t.tr+t.sr);return t}
+ const lineTotal=l=>r2((+l.qty||0)*['reg','ot','tr','sr'].reduce((s,k)=>s+(+(l.per||{})[k]||0),0));
+ /* ---------- docx text without extra libraries (zip + DecompressionStream) ---------- */
+ async function inflateRaw(u8){const ds=new DecompressionStream('deflate-raw');const s=new Blob([u8]).stream().pipeThrough(ds);return new Uint8Array(await new Response(s).arrayBuffer())}
+ async function zipEntry(buf,want){const u=new Uint8Array(buf),dv=new DataView(buf);let eocd=-1;for(let i=u.length-22;i>=Math.max(0,u.length-70000);i--)if(dv.getUint32(i,true)===0x06054b50){eocd=i;break}
+  if(eocd<0)throw new Error('Not a valid docx (zip) file');const n=dv.getUint16(eocd+10,true);let p=dv.getUint32(eocd+16,true);const out={};
+  for(let k=0;k<n;k++){if(dv.getUint32(p,true)!==0x02014b50)break;const method=dv.getUint16(p+10,true),csize=dv.getUint32(p+20,true),fl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+   const name=new TextDecoder().decode(u.subarray(p+46,p+46+fl));if(want.test(name)){const lfl=dv.getUint16(lo+26,true),lxl=dv.getUint16(lo+28,true);const data=u.subarray(lo+30+lfl+lxl,lo+30+lfl+lxl+csize);
+    out[name]=method===0?data:await inflateRaw(data)}p+=46+fl+xl+cl}return out}
+ async function docxText(buf){const files=await zipEntry(buf,/^word\/(document|header\d*|footer\d*)\.xml$/);const xml=Object.keys(files).sort((a,b)=>a.includes('document')?-1:1).map(k=>new TextDecoder().decode(files[k])).join('\n');
+  return xml.replace(/<w:tab\/>/g,'\t').replace(/<\/w:p>/g,'\n').replace(/<w:br[^>]*\/>/g,'\n').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'")}
+ return {parseScope,qtyOf,parseMaster,matchStd,fill,totals,lineTotal,docxText,toks,noDollars,r2};
+})();
+if(typeof module!=='undefined')module.exports=EstCore;
+
+/* ---------- browser UI ---------- */
+const Estimates=(typeof window==='undefined')?null:(()=>{
+ const E=EstCore;const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const say=t=>{if(typeof toast==='function')toast(t)};const h2=n=>n==null||n===''?'':String(E.r2(n));
+ const ts=()=>new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d+Z$/,'Z');const safe=n=>String(n||'file').replace(/[^A-Za-z0-9._-]+/g,'_').slice(-80);
+ const ext=n=>((/\.([a-z0-9]+)$/i.exec(n||'')||[])[1]||'').toLowerCase();
+ const dCT=t=>t?new Date(t).toLocaleDateString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric'}):'';
+ const NOTE='Upload your master hours sheet here so quotes fill in hours automatically. Rates and dollars can be added later.';
+ let sheet=null,std=[],cur=null,pending=[],jobsFn=()=>[];
+ async function fileText(f){const e=ext(f.name),buf=await f.arrayBuffer();
+  if(e==='txt'||e==='csv'&&false)return new TextDecoder().decode(buf);
+  if(e==='pdf'){const t=await Intake.pdfText(buf);if(t.replace(/\s/g,'').length<40)throw new Error('no text in this PDF (scan or image); add lines by hand');return t}
+  if(e==='docx')return E.docxText(buf);
+  if(['xlsx','xls','csv'].includes(e)){const X=await Intake.xlsx();const wb=e==='csv'?X.read(new TextDecoder().decode(buf),{type:'string'}):X.read(buf,{type:'array'});
+   return wb.SheetNames.map(n=>X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:''}).map(r=>r.filter(c=>String(c).trim()).join(' ')).join('\n')).join('\n')}
+  throw new Error('unsupported type (use pdf, docx, xlsx, csv or txt)')}
+ const blankLine=()=>({id:Math.random().toString(36).slice(2),task:'',source:'added by hand',qty:1,unit:'each',per:{reg:null,ot:null,tr:null,sr:null},std:null,match:'manual',flag:''});
+ function newQuote(){return {id:null,name:'',job_name:'',status:'draft',notes:'',lines:[],scope_files:[],standard_sheet_id:sheet&&sheet.id||null}}
+ async function view(app){app.insertAdjacentHTML('beforeend',`<div class="estnote">${esc(NOTE)}</div><div class="estbox"><p class="s">Loading…</p></div>`);const box=app.querySelector('.estbox');
+  if(!Auth.live){box.innerHTML='<p class="warn">Needs the live site (Supabase).</p>';return}
+  try{sheet=await Auth.est.sheet();std=sheet?await Auth.est.std(sheet.id):[]}catch(e){box.innerHTML=`<p class="warn">Could not load estimates: ${esc(e.message)}</p>`;return}
+  cur?editor(box):list(box)}
+ /* ---------- list + master sheet ---------- */
+ async function list(box){let Q=[];try{Q=await Auth.est.list()}catch(e){say('Failed: '+e.message)}
+  box.innerHTML=`<div class="hr-tools"><button type="button" id="es_new">New quote</button></div>
+   <h2>Quotes (${Q.length})</h2>${Q.length?`<div class="tw"><table><thead><tr><th>Quote</th><th>Job</th><th>Author</th><th>Date</th><th>Total hours</th><th></th></tr></thead><tbody>${Q.map(q=>`<tr data-id="${q.id}"><td data-l="Quote"><b>${esc(q.name)}</b>${q.status==='final'?' <span class="pill green">final</span>':''}</td><td data-l="Job">${esc(q.job_name||'none')}</td><td data-l="Author">${esc(q.author_name)}</td><td data-l="Date">${esc(dCT(q.updated_at))}</td><td data-l="Total hours"><b>${h2((q.totals||{}).total||0)}</b></td><td><span class="row"><button type="button" class="sec sm es_open">Open</button><button type="button" class="sec sm danger es_del">Delete</button></span></td></tr>`).join('')}</tbody></table></div>`:'<p class="s">No quotes yet.</p>'}
+   <h2>Master hours sheet</h2><div id="es_sheet"></div>`;
+  box.querySelector('#es_new').onclick=()=>{cur=newQuote();pending=[];editor(box)};
+  box.querySelectorAll('tr[data-id]').forEach(tr=>{tr.querySelector('.es_open').onclick=async()=>{try{cur=await Auth.est.get(tr.dataset.id);cur.lines=(cur.lines||[]).map(l=>({id:Math.random().toString(36).slice(2),...l}));pending=[];editor(box)}catch(e){say('Failed: '+e.message)}};
+   tr.querySelector('.es_del').onclick=async()=>{if(!confirm('Delete this quote?'))return;try{await Auth.est.del(tr.dataset.id);list(box)}catch(e){say('Failed: '+e.message)}}});
+  sheetBox(box.querySelector('#es_sheet'))}
+ function sheetBox(el){let prev=null,prevFile=null;
+  const draw=()=>{el.innerHTML=`<p class="s">${sheet?`Current: <b>${esc(sheet.file_name)}</b>, ${sheet.row_count} tasks, uploaded by ${esc(sheet.uploaded_by_name)} on ${esc(dCT(sheet.uploaded_at))}. A new upload replaces it; saved quotes keep their hours.`:'No master sheet yet. Quotes work with hours entered by hand.'}</p>
+    <div class="dropz es_dz" tabindex="0" role="button"><b>Drop the master hours sheet</b><span>xlsx or csv: a Task column and an Hours column (optional OT, Travel, Setup/Report, Unit, Keywords, Category). Rate or dollar columns are ignored.</span><input type="file" accept=".xlsx,.xls,.csv" hidden></div>
+    ${prev?`<div class="icard"><div class="ihead"><b>${esc(prevFile.name)}</b><span class="pill">${prev.rows.length} tasks</span></div>
+      ${prev.dropped.length?`<p class="s ok">Ignored and never saved: ${esc(prev.dropped.join(', '))}</p>`:''}${prev.notes.length?`<p class="s">${prev.notes.map(esc).join('<br>')}</p>`:''}
+      ${stdTable(prev.rows)}<div class="row ibtns"><button type="button" id="es_sheet_save">Save and replace the master sheet</button><button type="button" class="sec" id="es_sheet_cancel">Cancel</button></div></div>`:''}
+    ${sheet&&std.length&&!prev?`<details class="fold"><summary>Standard hours (${std.length})</summary>${stdTable(std)}</details>`:''}`;
+   const dz=el.querySelector('.es_dz'),inp=dz.querySelector('input');dz.onclick=()=>inp.click();
+   ['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('over')}));['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('over')}));
+   const take=async f=>{if(!f)return;if(!['xlsx','xls','csv'].includes(ext(f.name)))return say('Use an xlsx or csv file');
+    try{const X=await Intake.xlsx();const buf=await f.arrayBuffer();const wb=ext(f.name)==='csv'?X.read(new TextDecoder().decode(buf),{type:'string'}):X.read(buf,{type:'array'});
+     const p=E.parseMaster(wb.SheetNames.map(n=>({name:n,rows:X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:null})})));
+     if(!p.rows.length)return say('No Task and Hours columns found in that sheet');prev=p;prevFile=f;draw()}catch(e){say('Could not read: '+e.message)}};
+   dz.addEventListener('drop',e=>take((e.dataTransfer.files||[])[0]));inp.onchange=()=>take(inp.files[0]);
+   const sv=el.querySelector('#es_sheet_save');if(sv)sv.onclick=async()=>{sv.disabled=true;try{const path=Auth.uid+'/'+ts()+'-master-'+safe(prevFile.name);
+     await Auth.est.upload(path,prevFile);await Auth.est.replaceSheet(prevFile.name.slice(0,200),path,prev.dropped.map(d=>E.noDollars(d).replace(/[$]/g,'').replace(/\s+/g,' ').trim().slice(0,80)),prev.rows);
+     sheet=await Auth.est.sheet();std=await Auth.est.std(sheet.id);prev=null;say('Master sheet saved');draw()}catch(e){sv.disabled=false;say('Failed: '+e.message)}};
+   const cc=el.querySelector('#es_sheet_cancel');if(cc)cc.onclick=()=>{prev=null;draw()}};
+  draw()}
+ const stdTable=rows=>`<div class="tw"><table><thead><tr><th>Category</th><th>Task</th><th>Unit</th><th>Reg</th><th>OT</th><th>Travel</th><th>Setup/report</th><th>Keywords</th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="Category">${esc(r.category)}</td><td data-l="Task">${esc(r.task)}</td><td data-l="Unit">${esc(r.unit)}</td><td data-l="Reg">${h2(r.regular_hours)}</td><td data-l="OT">${h2(r.overtime_hours)}</td><td data-l="Travel">${h2(r.travel_hours)}</td><td data-l="Setup/report">${h2(r.setup_report_hours)}</td><td data-l="Keywords" class="s">${esc((r.keywords||[]).join(', '))}</td></tr>`).join('')}</tbody></table></div>`;
+ /* ---------- editor ---------- */
+ function editor(box){const q=cur;const T=E.totals(q.lines);const jobs=jobsFn();
+  box.innerHTML=`<div class="hr-tools"><button type="button" class="sec" id="eq_back">Back to quotes</button></div>
+   <h2>${q.id?'Edit quote':'New quote'}</h2>
+   <div class="bar"><label class="fl q"><span>Quote name</span><input id="eq_name" value="${esc(q.name)}" placeholder="e.g. Acme Solar substation testing"></label>
+    <label class="fl q"><span>Job</span><input id="eq_job" list="eq_jobs" value="${esc(q.job_name)}" placeholder="Pick a job or type a new one"></label><datalist id="eq_jobs">${jobs.map(j=>`<option value="${esc(j)}">`).join('')}</datalist>
+    <label class="fl"><span>Status</span><select id="eq_status" data-plain><option value="draft" ${q.status!=='final'?'selected':''}>Draft</option><option value="final" ${q.status==='final'?'selected':''}>Final</option></select></label></div>
+   <div class="dropz eq_dz" tabindex="0" role="button"><b>Drop the job scope or prints</b><span>pdf, docx, xlsx, csv or txt. Line items with quantities are pulled out and matched to the master sheet${sheet?'':' (no master sheet yet, so hours stay blank)'}.</span><input type="file" multiple accept=".pdf,.docx,.xlsx,.xls,.csv,.txt" hidden></div>
+   <div id="eq_files" class="s">${[...(q.scope_files||[]).map(f=>`<a href="#" class="eq_f" data-p="${esc(f.path)}">${esc(f.name)}</a>`),...pending.map(f=>esc(f.name)+' (saved with the quote)')].join(' · ')}</div>
+   <div class="tw"><table class="eqt"><thead><tr><th>Task</th><th>Qty</th><th>Unit</th><th>Reg / unit</th><th>OT / unit</th><th>Travel / unit</th><th>Setup, report / unit</th><th>Total hrs</th><th>Match</th><th></th></tr></thead><tbody>
+   ${q.lines.map((l,i)=>`<tr data-i="${i}" class="${l.flag?'flagged':''}"><td data-l="Task"><input class="e_task" value="${esc(l.task)}">${l.source&&l.source!==l.task?`<div class="s">From: ${esc(l.source)}</div>`:''}</td>
+     <td data-l="Qty"><input class="e_qty" type="number" min="0" step="1" value="${esc(l.qty)}"></td><td data-l="Unit"><input class="e_unit" value="${esc(l.unit||'each')}"></td>
+     ${['reg','ot','tr','sr'].map(k=>`<td data-l="${{reg:'Reg',ot:'OT',tr:'Travel',sr:'Setup, report'}[k]} / unit"><input class="e_h" data-k="${k}" type="number" min="0" step="0.25" value="${esc((l.per||{})[k]??'')}"></td>`).join('')}
+     <td data-l="Total hrs"><b>${h2(E.lineTotal(l))}</b></td><td data-l="Match" class="s">${l.std?'Standard: '+esc(l.std.task):'Manual'}${l.flag?`<div class="warnl">${esc(l.flag)}</div>`:''}</td>
+     <td><button type="button" class="sec sm danger e_rm">Remove</button></td></tr>`).join('')||'<tr><td colspan="10" class="s">No lines yet. Drop a scope or add a line.</td></tr>'}
+   </tbody><tfoot><tr><td colspan="3"><b>Totals</b>${T.blank?` <span class="pill amber">${T.blank} line(s) with no hours</span>`:''}</td><td><b>${h2(T.reg)}</b></td><td><b>${h2(T.ot)}</b></td><td><b>${h2(T.tr)}</b></td><td><b>${h2(T.sr)}</b></td><td><b>${h2(T.total)}</b></td><td colspan="2"></td></tr></tfoot></table></div>
+   <div class="kpis"><div class="kpi"><b>${h2(T.total)}</b><span>total hours</span></div><div class="kpi"><b>${h2(T.reg)}</b><span>regular</span></div><div class="kpi"><b>${h2(T.ot)}</b><span>overtime</span></div><div class="kpi"><b>${h2(T.tr)}</b><span>travel</span></div><div class="kpi"><b>${h2(T.sr)}</b><span>setup and report</span></div></div>
+   <label class="fl q"><span>Notes</span><textarea id="eq_notes" rows="2">${esc(q.notes||'')}</textarea></label>
+   <div class="row ibtns"><button type="button" class="sec" id="eq_add">Add line</button>${sheet?'<button type="button" class="sec" id="eq_fill">Fill blank lines from master sheet</button>':''}
+    <button type="button" id="eq_save">Save quote</button><button type="button" class="sec" id="eq_pdf">Export PDF</button><button type="button" class="sec" id="eq_xlsx">Export Excel</button><button type="button" class="sec" id="eq_csv">Export CSV</button></div>
+   <p class="s">Hours only. No rates or dollars are used or stored.</p>`;
+  const $=s=>box.querySelector(s);const keep=()=>{q.name=$('#eq_name').value.trim();q.job_name=$('#eq_job').value.trim();q.status=$('#eq_status').value;q.notes=E.noDollars($('#eq_notes').value)};
+  $('#eq_back').onclick=()=>{if((q.lines.length||pending.length)&&!q.id&&!confirm('Leave without saving?'))return;cur=null;pending=[];list(box)};
+  ['#eq_name','#eq_job','#eq_status','#eq_notes'].forEach(s=>$(s).onchange=keep);
+  box.querySelectorAll('tr[data-i]').forEach(tr=>{const l=q.lines[+tr.dataset.i];
+   tr.querySelector('.e_task').onchange=e=>{l.task=E.noDollars(e.target.value);if(!l.std&&sheet){E.fill(l,std)}keep();editor(box)};
+   tr.querySelector('.e_qty').onchange=e=>{l.qty=Math.max(0,+e.target.value||0);l.flag=(l.flag||'').replace(/quantity not stated, set to 1(; )?/,'');keep();editor(box)};
+   tr.querySelector('.e_unit').onchange=e=>{l.unit=E.noDollars(e.target.value)||'each'};
+   tr.querySelectorAll('.e_h').forEach(inp=>inp.onchange=e=>{const v=e.target.value===''?null:Math.max(0,+e.target.value);l.per={...(l.per||{}),[inp.dataset.k]:v};if(l.std){l.match='edited';l.std={...l.std,edited:true}}
+    if(['reg','ot','tr','sr'].some(k=>l.per[k]!=null))l.flag=(l.flag||'').replace(/(^|; )no standard hours[^;]*/,'').replace(/^; /,'');keep();editor(box)});
+   tr.querySelector('.e_rm').onclick=()=>{q.lines.splice(+tr.dataset.i,1);keep();editor(box)}});
+  $('#eq_add').onclick=()=>{keep();q.lines.push(blankLine());editor(box);const t=box.querySelectorAll('.e_task');if(t.length)t[t.length-1].focus()};
+  const fb=$('#eq_fill');if(fb)fb.onclick=()=>{keep();let n=0;q.lines.forEach(l=>{if(['reg','ot','tr','sr'].every(k=>(l.per||{})[k]==null)){E.fill(l,std);if(l.std)n++}});say(n+' line(s) filled');editor(box)};
+  box.querySelectorAll('.eq_f').forEach(a=>a.onclick=async e=>{e.preventDefault();try{window.open(await Auth.est.fileUrl(a.dataset.p),'_blank','noopener')}catch(x){say('Failed: '+x.message)}});
+  const dz=$('.eq_dz'),inp=dz.querySelector('input');dz.onclick=()=>inp.click();
+  ['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('over')}));['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('over')}));
+  const take=async files=>{keep();let added=0;const bad=[];
+   for(const f of files){if(f.size>25e6){bad.push(f.name+': larger than 25 MB');continue}
+    try{const t=await fileText(f);const L=E.parseScope(t);L.forEach(x=>{const l={...blankLine(),...x,unit:'each',source:x.source};if(sheet)E.fill(l,std);else l.flag=[l.flag,'no master sheet, enter hours by hand'].filter(Boolean).join('; ');q.lines.push(l);added++});
+     pending.push(f);if(!L.length)bad.push(f.name+': no scope line items found; add lines by hand')}catch(e){bad.push(f.name+': '+e.message)}}
+   say(added+' line(s) added');editor(box);if(bad.length)box.querySelector('#eq_files').insertAdjacentHTML('afterend',`<p class="warn">${bad.map(esc).join('<br>')}</p>`)};
+  dz.addEventListener('drop',e=>take([...(e.dataTransfer.files||[])]));inp.onchange=()=>{take([...inp.files]);inp.value=''};
+  $('#eq_save').onclick=async()=>{keep();if(!q.name)return say('Name the quote first');const b=$('#eq_save');b.disabled=true;
+   try{for(const f of pending){const path=Auth.uid+'/'+ts()+'-scope-'+safe(f.name);await Auth.est.upload(path,f);q.scope_files=[...(q.scope_files||[]),{name:f.name.slice(0,200),path,size:f.size}]}pending=[];
+    const lines=q.lines.map(({id,...l})=>({...l,task:E.noDollars(l.task),source:E.noDollars(l.source)}));
+    q.id=await Auth.est.save({id:q.id||undefined,name:q.name.slice(0,200),job_name:q.job_name.slice(0,200),status:q.status,notes:q.notes,lines,totals:E.totals(lines),scope_files:q.scope_files,standard_sheet_id:q.standard_sheet_id||(sheet&&sheet.id)||null});
+    say('Quote saved');editor(box)}catch(e){say('Failed: '+e.message);b.disabled=false}};
+  const rows=()=>q.lines.map(l=>[l.task,l.qty,l.unit||'each',...['reg','ot','tr','sr'].map(k=>(l.per||{})[k]??''),E.lineTotal(l),l.std?'Standard: '+l.std.task:'Manual',l.flag||'']);
+  const HEAD=['Task','Qty','Unit','Regular hrs per unit','OT hrs per unit','Travel hrs per unit','Setup and report hrs per unit','Total hrs','Match','Flag'];
+  const fname=()=>'powerwave_quote_'+(q.name||'untitled').replace(/[^A-Za-z0-9]+/g,'_').slice(0,60);
+  $('#eq_csv').onclick=()=>{keep();const t=E.totals(q.lines);const cq=v=>{const s=String(v??'');return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
+   const csv=[['Quote',q.name],['Job',q.job_name],[],HEAD,...rows(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]].map(r=>r.map(cq).join(',')).join('\n');
+   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=fname()+'.csv';a.click()};
+  $('#eq_xlsx').onclick=async()=>{keep();const X=await Intake.xlsx();const t=E.totals(q.lines);
+   const ws=X.utils.aoa_to_sheet([['Powerwave Services quote (hours only)'],['Quote',q.name],['Job',q.job_name],['Status',q.status],['Date',new Date().toISOString().slice(0,10)],[],HEAD,...rows(),[],['Totals','','',t.reg,t.ot,t.tr,t.sr,t.total]]);
+   ws['!cols']=[{wch:48},{wch:6},{wch:8},{wch:12},{wch:12},{wch:12},{wch:14},{wch:10},{wch:30},{wch:36}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,'Quote');X.writeFile(wb,fname()+'.xlsx')};
+  $('#eq_pdf').onclick=()=>{keep();const t=E.totals(q.lines);const w=window.open('','_blank');if(!w)return say('Allow pop-ups to export the PDF');
+   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(fname())}</title><style>body{font:12px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0 0 4px}
+    table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #bbb;padding:4px 6px;text-align:left;vertical-align:top}th{background:#eef2f7}td.n{text-align:right}tfoot td{font-weight:bold}.m{color:#555}@page{margin:14mm}</style></head><body>
+    <h1>Powerwave Services quote</h1><div class="m">${esc(q.name)}${q.job_name?' · Job: '+esc(q.job_name):''} · ${esc(q.status)} · ${new Date().toLocaleDateString('en-US')}</div><div class="m">Hours only. Rates and dollars are not included.</div>
+    <table><thead><tr><th>Task</th><th>Qty</th><th>Unit</th><th>Reg / unit</th><th>OT / unit</th><th>Travel / unit</th><th>Setup, report / unit</th><th>Total hrs</th></tr></thead><tbody>
+    ${q.lines.map(l=>`<tr><td>${esc(l.task)}${l.flag?`<div class="m">${esc(l.flag)}</div>`:''}</td><td class="n">${esc(l.qty)}</td><td>${esc(l.unit||'each')}</td>${['reg','ot','tr','sr'].map(k=>`<td class="n">${h2((l.per||{})[k])}</td>`).join('')}<td class="n">${h2(E.lineTotal(l))}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="3">Totals</td><td class="n">${h2(t.reg)}</td><td class="n">${h2(t.ot)}</td><td class="n">${h2(t.tr)}</td><td class="n">${h2(t.sr)}</td><td class="n">${h2(t.total)}</td></tr></tfoot></table>
+    ${q.notes?`<p><b>Notes:</b> ${esc(q.notes)}</p>`:''}<script>window.onload=()=>setTimeout(()=>window.print(),200)<\/script></body></html>`);w.document.close()}}
+ return {view,setJobs:f=>{jobsFn=f},reset:()=>{cur=null;pending=[]},NOTE};
+})();

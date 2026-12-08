@@ -469,7 +469,7 @@ function fromHash(){const h=decodeURIComponent(location.hash.slice(1));let m;
 
 /* ---------- tabs ---------- */
 const TABS=[['myeq','My Equipment'],['rentals','Live Rentals'],['equipment','Equipment'],['tech','Tech Assignments'],['certsneeded','Certs Needed'],
- ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['search','Global Search'],['spend','Rental Spend'],['hr','HR'],['admin','Admin'],['account','Account']];
+ ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['search','Global Search'],['spend','Rental Spend'],['estimates','Estimates'],['hr','HR'],['admin','Admin'],['account','Account']];
 const techOnly=()=>!!(Auth.live&&Auth.role==='user'&&!Auth.isAdmin);
 const myTechName=()=>{const em=String(Auth.email||'').trim().toLowerCase();return (D&&D.tech_emails&&D.tech_emails[em])||null};
 let tab=(location.hash||'#myeq').slice(1);if(/=/.test(tab))tab='myeq';if(tab==='users')tab='admin';if(tab==='rentals'&&!(location.hash||'').slice(1))tab='myeq';
@@ -478,10 +478,11 @@ function nav(){const tabs=TABS.filter(([k])=>{
   if(k==='hr')return Auth.hasHr();
   if(techOnly())return k==='myeq'||k==='jobs';
   if(isSoftware())return k==='myeq'||k==='equipment'||k==='tech'||k==='certsneeded'||k==='jobs'||k==='search';
-  if(k==='admin'||k==='spend')return !!Auth.isAdmin;
+  if(k==='admin'||k==='spend'||k==='estimates')return !!Auth.isAdmin;
   return true});
  if(tab==='duesoon')tab='myeq';
  if(tab==='hr'&&!Auth.hasHr())tab='myeq';
+ if(tab==='estimates'&&!Auth.isAdmin)tab='myeq';
  if(techOnly()&&tab!=='myeq'&&tab!=='account'&&tab!=='jobs'&&tab!=='hr')tab='myeq';
  if(isSoftware()&&!(['myeq','equipment','tech','certsneeded','jobs','search','account','hr'].includes(tab)))tab='myeq';
  document.body.classList.toggle('tech-only',techOnly());
@@ -516,6 +517,8 @@ const groupOrders=(title,L)=>{const nos=[...new Set(L.map(r=>r.Order))].map(n=>O
  openPanel(title,`<p class="s">${nos.length} orders · tap one for detail</p>${nos.map(x=>`<div class="line"><div class="lt">${oLink(x.no)} <span class="s">${fD(x.date)}</span> <b style="float:right">${usd(x.total)}</b></div><div class="lm">${esc(x.who)} · ${esc(x.where)}</div></div>`).join('')}`)};
 
 const V={
+ estimates(){if(!Auth.isAdmin){app.innerHTML='<p class="warn">Admins only.</p>';return}const d=document.createElement('div');d.className='hd';d.innerHTML='<h1>Estimates</h1><span class="s">Hours only quotes</span>';app.append(d);
+  Estimates.setJobs(()=>[...new Set(((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job).filter(j=>j&&j!=='Unassigned'))].sort());Estimates.view(app)},
  rentals(){head('Live Rentals');
   const on=R.filter(isOn),now=TODAY(),yr=String(now.getFullYear()),ym=yr+'-'+String(now.getMonth()+1).padStart(2,'0');
   const tot=f=>{let a=0,e=0;R.forEach(r=>{if(!f(r)||r._c.spent==null)return;a+=r._c.spent;if(r._c.est)e+=r._c.spent});return [usd(a),e?`incl. ${usd(e)} est.`:'actual']};

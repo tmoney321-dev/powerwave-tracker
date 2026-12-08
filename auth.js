@@ -109,5 +109,17 @@ const Auth=(()=>{
   async resolve(id){const {error}=await sb.from('intake_log').update({resolved_at:new Date().toISOString(),resolved_by:uid}).eq('id',id);throwIf(error)},
   async access(){if(role!=='admin')return {};const {data,error}=await sb.from('profiles').select('id,can_intake');throwIf(error);const m={};(data||[]).forEach(p=>m[p.id]=!!p.can_intake);return m},
   async setAccess(id,v){const {error}=await sb.from('profiles').update({can_intake:!!v}).eq('id',id);throwIf(error)}};
- return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,intake,get canIntakeAdmin(){return !!(live&&intakeAdmin())},get canIntakeHr(){return !!(live&&intakeHr())},get uid(){return uid},get name(){return name},get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
+ /* Estimates (admin only; RLS my_role()='admin' on estimates, estimate_hour_sheets, estimate_standard_hours and the private 'estimates' bucket). Hours only. */
+ const est={
+  async sheet(){const {data,error}=await sb.from('estimate_hour_sheets').select('id,file_name,uploaded_by_name,uploaded_at,row_count,dropped_columns').eq('active',true).order('uploaded_at',{ascending:false}).limit(1);throwIf(error);return (data||[])[0]||null},
+  async std(sheetId){if(!sheetId)return [];const {data,error}=await sb.from('estimate_standard_hours').select('id,task,category,unit,keywords,regular_hours,overtime_hours,travel_hours,setup_report_hours,notes').eq('sheet_id',sheetId).order('category').order('task').limit(5000);throwIf(error);return data||[]},
+  async replaceSheet(file,path,dropped,rows){const {data,error}=await sb.rpc('estimate_replace_sheet',{p_file:file,p_path:path,p_dropped:dropped,p_rows:rows});throwIf(error);return data},
+  async upload(path,file,type){const {error}=await sb.storage.from('estimates').upload(path,file,{contentType:type||file.type||'application/octet-stream',upsert:false});throwIf(error)},
+  async fileUrl(path){const {data,error}=await sb.storage.from('estimates').createSignedUrl(path,600);throwIf(error);return data.signedUrl},
+  async list(){const {data,error}=await sb.from('estimates').select('id,name,job_name,status,author_name,created_at,updated_at,totals').order('updated_at',{ascending:false}).limit(500);throwIf(error);return data||[]},
+  async get(id){const {data,error}=await sb.from('estimates').select('*').eq('id',id).maybeSingle();throwIf(error);return data},
+  async save(row){const {id,...r}=row;if(id){const {data,error}=await sb.from('estimates').update(r).eq('id',id).select('id').single();throwIf(error);return data.id}
+   const {data,error}=await sb.from('estimates').insert({...r,author_name:name||email||''}).select('id').single();throwIf(error);return data.id},
+  async del(id){const {error}=await sb.from('estimates').delete().eq('id',id);throwIf(error)}};
+ return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,intake,est,get canIntakeAdmin(){return !!(live&&intakeAdmin())},get canIntakeHr(){return !!(live&&intakeHr())},get uid(){return uid},get name(){return name},get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
 })();
