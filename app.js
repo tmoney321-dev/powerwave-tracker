@@ -396,10 +396,11 @@ async function hrView(){
  if(!Auth.live){app.insertAdjacentHTML('beforeend','<p class="warn">Needs the live site (Supabase).</p>');return}
  const box=document.createElement('div');box.className='hrbox';box.innerHTML='<p class="s">Loading…</p>';app.append(box);
  let rows;try{rows=await Auth.hrList()}catch(e){box.innerHTML=`<p class="warn">Could not load HR hours: ${esc(e.message)}</p>`;return}
+ if(Auth.canIntakeHr){const ib=document.createElement('details');ib.className='fold hrintake';ib.open=true;ib.innerHTML='<summary>Drop hours files</summary>';box.before(ib);Intake.mount(ib,{mode:'hr',D:()=>D,known:()=>intakeKnown(rows),hrRows:rows,onDone:async()=>render()})}
  const today=new Date().toISOString().slice(0,10);let jobName=null,showForm=false,showEdits=false,editId=null;
  const CAP=50;
  const opt=a=>a.map(x=>`<option value="${esc(x)}">`).join('');
- const peopleOf=()=>[...new Set([...PC_SEED.map(r=>r[0]),...rows.map(r=>r.person_name)])].sort();
+ const peopleOf=()=>[...new Set([...PC_SEED.map(r=>r.name||r[0]),...rows.map(r=>r.person_name)])].filter(Boolean).sort();
  const jobsOf=()=>[...new Set([...((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job).filter(j=>j&&j!=='Unassigned'),...rows.map(r=>r.job_name)])].sort();
  const jobStats=()=>{const m={};rows.forEach(r=>{const j=m[r.job_name]||(m[r.job_name]={name:r.job_name,reg:0,ot:0,tr:0,last:'',days:new Set(),ppl:{}});
   j.reg+=+r.regular_hours;j.ot+=+r.overtime_hours;j.tr+=+r.travel_hours;j.days.add(r.work_date);if(r.work_date>j.last)j.last=r.work_date;
@@ -804,7 +805,7 @@ const V={
  },
 
  admin(){head('Admin');if(!Auth.isAdmin){app.insertAdjacentHTML('beforeend','<p>Admins only.</p>');return}
-  const SUB=[['users','Users'],['colors','Employee colors'],['data','Data status'],['pdfs','Order PDFs']];const cur=SUB.some(x=>x[0]===state.adminSub)?state.adminSub:'users';
+  const SUB=[['users','Users'],['colors','Employee colors'],['data','Data status'],['pdfs','Order PDFs'],...(Auth.canIntakeAdmin?[['intake','File intake']]:[])];const cur=SUB.some(x=>x[0]===state.adminSub)?state.adminSub:'users';
   const b=document.createElement('div');b.className='qf adm';b.innerHTML=SUB.map(([k,l])=>`<button class="${k===cur?'on':''}" data-s="${k}">${l}</button>`).join('');
   b.querySelectorAll('button').forEach(x=>x.onclick=()=>{state.adminSub=x.dataset.s;render()});app.append(b);
   if(!Auth.live&&cur!=='data')app.insertAdjacentHTML('beforeend','<p class="warn">Offline / local copy: this admin feature needs the live site (Supabase backend). Shown read-only.</p>');
@@ -816,12 +817,23 @@ const pwField=(id,ph)=>`<span class="pwf"><input id="${id}" type="password" plac
 function bindPw(root){root.querySelectorAll('.pwt').forEach(b=>b.onclick=()=>{const i=document.getElementById(b.dataset.for);const show=i.type==='password';i.type=show?'text':'password';b.textContent=show?'Hide':'Show'})}
 async function act(action,body,ok){if(body.password!==undefined&&body.password.length<10)return toast('Password must be 10+ characters');
  if(!Auth.live)return toast('Needs the live site');try{await Auth.admin(action,body);toast(ok);render()}catch(e){toast('Failed: '+e.message)}}
+/* ---------- File intake (intake.js) ---------- */
+function intakeKnown(hrRows){const pk=s=>String(s||'').toUpperCase().replace(/[^A-Z]/g,'');const people=new Set(),aliases={};
+ [...PC_SEED,...(PC_ROWS||[])].forEach(r=>{if(!r||!r.name)return;people.add(r.name);(r.aliases||[]).forEach(a=>{if(a)aliases[pk(a)]=r.name})});
+ (hrRows||[]).forEach(r=>r.person_name&&people.add(r.person_name));
+ const jobs=new Set([...((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job),...(hrRows||[]).map(r=>r.job_name),...(D.rentals||[]).map(r=>r.Job)].filter(j=>j&&j!=='Unassigned'));
+ return {people:[...people].sort(),jobs:[...jobs].sort(),aliases}}
+async function intakeRefresh(){try{D=await Auth.start();await Intake.overlay(D);await loadPdfIndex();prep()}catch(e){toast('Reload failed: '+e.message)}render()}
 /* ---------- Admin sub-views ---------- */
 const COLORDEF=n=>{const k=pKey(n);let h=0;for(const c of k)h=(h*31+c.charCodeAt(0))>>>0;return PERSON_COLORS[k]||PAL[h%PAL.length]};
 function peopleSeen(){const c={};const add=n=>{if(blank(n))return;const k=pKey(n);if(NOPERSON.test(k)||/^(OFFICE|LEASE|DAMAGED)/.test(k))return;c[n]=(c[n]||0)+1};
  (D.equipment||[]).forEach(e=>add(e.Holder));(D.tech||[]).forEach(r=>add(r.Technician));(D.roster||[]).forEach(r=>add(r.Employee));
  R.forEach(r=>{add(r['Placed by']);add(r['Who (ordered by)'])});(D.orders||[]).forEach(o=>add(o['Ordered by']));(D.board||[]).forEach(r=>add(r['Ordered By']));(D.order_list||[]).forEach(r=>add(r['Ordered By']));return c}
 const A={
+ async intake(box){if(!Auth.canIntakeAdmin){box.innerHTML='<p>File intake is off for your account.</p>';return}
+  let hr=[];try{hr=await Auth.hrList()}catch(e){}
+  box.innerHTML=`<h2>File intake</h2><p class="s">Drop calibration certs, Intellirent or service order PDFs, and hours sheets. Each file is read in your browser and shown below. Nothing changes until you press Confirm. Confirmed changes are kept through the daily refresh.</p>`;
+  Intake.mount(box,{mode:'admin',D:()=>D,known:()=>intakeKnown(hr),hrRows:hr,pdfx:PDFX||{},onDone:intakeRefresh})},
  async users(box){
   box.innerHTML=`<h2>Add user</h2><div class="bar"><input id="nu_e" type="email" placeholder="Email" autocomplete="off"><input id="nu_n" placeholder="Name (optional)">
    ${pwField('nu_p','Password (10+ chars)')}<label class="fl"><span>Role</span><select id="nu_r" data-plain>${ROLES.map(r=>`<option value="${r}">${roleLabel(r)}</option>`).join('')}</select></label><button id="nu_go">Add user</button></div>
@@ -829,11 +841,12 @@ const A={
   bindPw(box);
   box.querySelector('#nu_go').onclick=()=>act('create',{email:box.querySelector('#nu_e').value.trim(),name:box.querySelector('#nu_n').value.trim(),password:box.querySelector('#nu_p').value,role:box.querySelector('#nu_r').value},'User added');
   if(!Auth.live){box.querySelector('#ul').textContent='(no backend - open the live site)';box.querySelectorAll('input,button,select').forEach(e=>e.disabled=true);return}
-  try{const {users}=await Auth.admin('list');const me=Auth.email;const HRM=await Auth.hrProfiles();
-   box.querySelector('#ul').innerHTML=`<div class="tw"><table class="utab"><thead><tr><th>Name / email</th><th>Role</th><th>HR access</th><th>Last sign-in</th><th>Password</th><th></th></tr></thead><tbody>${users.map(p=>{const dis=p.banned_until&&new Date(p.banned_until)>new Date();const self=p.email===me;
+  try{const {users}=await Auth.admin('list');const me=Auth.email;const HRM=await Auth.hrProfiles();const INM=await Auth.intake.access().catch(()=>({}));
+   box.querySelector('#ul').innerHTML=`<div class="tw"><table class="utab"><thead><tr><th>Name / email</th><th>Role</th><th>HR access</th><th>File intake</th><th>Last sign-in</th><th>Password</th><th></th></tr></thead><tbody>${users.map(p=>{const dis=p.banned_until&&new Date(p.banned_until)>new Date();const self=p.email===me;
     return `<tr class="ucard" data-uid="${p.id}" data-em="${esc(p.email)}"><td data-l="User"><b>${esc(p.name||'—')}</b> ${p.role==='pending'?'<span class="pill amber">NEEDS APPROVAL</span>':''}${dis?'<span class="pill red">DISABLED</span>':''}${self?'<span class="pill green">you</span>':''}<div class="s">${esc(p.email)}</div></td>
      <td data-l="Role"><select data-plain class="u_role" ${self?'disabled title="You cannot change your own role"':''}>${ROLES.map(r=>`<option value="${r}" ${r===p.role?'selected':''}>${roleLabel(r)}</option>`).join('')}</select></td>
      <td data-l="HR access">${p.role==='admin'?'<span class="s">Always (admin)</span>':`<label><input type="checkbox" class="u_hr" ${HRM[p.id]?'checked':''} ${p.role==='pending'?'disabled':''}> HR tab</label>`}</td>
+     <td data-l="File intake">${p.role==='admin'?`<label><input type="checkbox" class="u_in" ${INM[p.id]?'checked':''} ${Auth.canIntakeAdmin?'':'disabled title="Only intake admins can change this"'}> Admin intake</label>`:(HRM[p.id]?'<span class="s">Hours only (HR)</span>':'<span class="s">No</span>')}</td>
      <td data-l="Last sign-in" class="s">${p.last_sign_in_at?fmtT(p.last_sign_in_at):'never'}</td>
      <td data-l="Password"><span class="row">${pwField('pw_'+p.id,'New password (10+)')}<button class="sec sm u_pw">Set</button></span></td>
      <td>${self?'':`<span class="row"><button class="sec sm u_dis">${dis?'Enable':'Disable'}</button><button class="sec sm danger u_del">Delete</button></span>`}</td></tr>`}).join('')}</tbody></table></div>`;
@@ -841,7 +854,7 @@ const A={
    box.querySelectorAll('.ucard').forEach(c=>{const id=c.dataset.uid,em=c.dataset.em;
     c.querySelector('.u_role').onchange=e=>{if(confirm(`Change ${em} to ${e.target.value}?`))act('set_role',{user_id:id,role:e.target.value},'Role updated');else render()};
     c.querySelector('.u_pw').onclick=()=>act('set_password',{user_id:id,password:c.querySelector('#pw_'+CSS.escape(id)).value},'Password set for '+em);
-    const hrc=c.querySelector('.u_hr');if(hrc)hrc.onchange=async e=>{try{await Auth.setHrAccess(id,e.target.checked);toast('HR access '+(e.target.checked?'granted to ':'removed from ')+em)}catch(x){toast('Failed: '+x.message);e.target.checked=!e.target.checked}};
+    const inc=c.querySelector('.u_in');if(inc)inc.onchange=async e=>{try{await Auth.intake.setAccess(id,e.target.checked);toast('File intake '+(e.target.checked?'granted to ':'removed from ')+em)}catch(x){toast('Failed: '+x.message);e.target.checked=!e.target.checked}};const hrc=c.querySelector('.u_hr');if(hrc)hrc.onchange=async e=>{try{await Auth.setHrAccess(id,e.target.checked);toast('HR access '+(e.target.checked?'granted to ':'removed from ')+em)}catch(x){toast('Failed: '+x.message);e.target.checked=!e.target.checked}};
     const d=c.querySelector('.u_dis');if(d)d.onclick=()=>{if(confirm(`${d.textContent} ${em}?`))act(d.textContent==='Disable'?'disable':'enable',{user_id:id},'Done')};
     const r=c.querySelector('.u_del');if(r)r.onclick=()=>{if(confirm(`Delete ${em} permanently? This cannot be undone.`))act('delete',{user_id:id},'User deleted')}})}
   catch(e){box.querySelector('#ul').textContent='Failed: '+e.message}},
@@ -905,7 +918,7 @@ document.getElementById('gq').addEventListener('input',e=>{if(techOnly())return;
 document.getElementById('gq').addEventListener('keydown',e=>{if(techOnly())return;if(e.key==='Enter'){tab='search';render()}});
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);const w=narrow();rz=setTimeout(()=>{if(w!==window._nw){window._nw=w;if(D)render()}},200)});
 
-(async()=>{D=await Auth.start();if(Auth.live){await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{})])}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
+(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{})])}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
  setInterval(()=>{if(tab==='rentals'&&document.getElementById('panel').hidden&&!document.activeElement.matches('input,select')){prep();render()}},6*3600e3)})();
 window.addEventListener('hashchange',()=>{if(!D)return;if(fromHash())return;closePanel();const t=location.hash.slice(1);if(t&&!/=/.test(t)&&t!==tab){tab=t;render()}});
 window.addEventListener('popstate',()=>{if(!D)return;if(!/^#(order|unit|rental|job)=/.test(location.hash)){const p=document.getElementById('panel');if(!p.hidden){p.hidden=true;p.innerHTML='';document.body.classList.remove('noscroll')}}else fromHash()});

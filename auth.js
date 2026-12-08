@@ -4,7 +4,7 @@
 const Auth=(()=>{
  const C=window.PW_CONFIG||{};const live=!!(C.SUPABASE_URL&&C.SUPABASE_ANON_KEY);
  const sb=live?window.supabase.createClient(C.SUPABASE_URL,C.SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'pws-auth'}}):null;
- let role=null,email=null,name=null,canHr=false;
+ let role=null,email=null,name=null,canHr=false,canIntake=false,uid=null;
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const lg=()=>document.getElementById('login');
  function loginHTML(msg){return `<div class="lbox"><h2>Powerwave Services Tracker</h2><p class="s">Company data - sign in to continue.</p>
@@ -44,7 +44,7 @@ const Auth=(()=>{
   let user=session.user;
   try{const r=await sb.auth.getUser();if(r.data&&r.data.user)user=r.data.user}catch(e){}
   if(needsNewPassword(user))return new Promise(res=>showSetPassword(res));
-  const {data:p}=await sb.from('profiles').select('role,name,can_hr').eq('id',session.user.id).maybeSingle();role=p?p.role:'pending';name=p&&p.name;canHr=!!(p&&p.can_hr);
+  uid=session.user.id;let {data:p,error:pe}=await sb.from('profiles').select('role,name,can_hr,can_intake').eq('id',uid).maybeSingle();if(pe)({data:p}=await sb.from('profiles').select('role,name,can_hr').eq('id',uid).maybeSingle());role=p?p.role:'pending';name=p&&p.name;canHr=!!(p&&p.can_hr);canIntake=!!(p&&p.can_intake);
   if(role!=='admin'&&role!=='user'&&role!=='software_access'){lg().hidden=false;lg().innerHTML=`<div class="lbox"><h2>Waiting for approval</h2><p>Signed in as <b>${esc(email)}</b>. An admin must approve your account before you can see any data.</p><div class="row"><button id="lchk">Check again</button><button class="sec" id="lout">Sign out</button></div></div>`;
    return new Promise(res=>{lg().querySelector('#lchk').onclick=()=>start().then(res);lg().querySelector('#lout').onclick=signOut})}
   const {data,error}=await sb.rpc('site_data_current');
@@ -91,5 +91,23 @@ const Auth=(()=>{
  async function hrDel(id){const {error}=await sb.from('hr_hours').delete().eq('id',id);if(error)throw error}
  async function hrProfiles(){if(role!=='admin')return {};const {data,error}=await sb.from('profiles').select('id,can_hr');if(error)throw error;const m={};(data||[]).forEach(p=>m[p.id]=!!p.can_hr);return m}
  async function setHrAccess(id,v){const {error}=await sb.from('profiles').update({can_hr:!!v}).eq('id',id);if(error)throw error}
- return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
+ /* File intake (tables intake_applied / intake_log, private bucket 'intake'). Server-side RLS: intake admins = role admin + profiles.can_intake;
+    HR intake = can_hr users (hours only, sanitized CSV copies). The UI checks below only hide the drop boxes. */
+ const intakeAdmin=()=>role==='admin'&&canIntake;
+ const intakeHr=()=>intakeAdmin()||(canHr&&(role==='admin'||role==='user'||role==='software_access'));
+ const throwIf=e=>{if(e)throw new Error(e.message||String(e))};
+ const intake={
+  async applied(){if(!sb)return [];const out=[];for(let off=0;;off+=1000){const {data,error}=await sb.from('intake_applied').select('id,kind,key,payload,file_name,applied_by_name,applied_at').eq('superseded',false).order('applied_at',{ascending:true}).range(off,off+999);throwIf(error);out.push(...data);if(data.length<1000)break}return out},
+  async upload(path,blob,contentType){const {error}=await sb.storage.from('intake').upload(path,blob,{contentType,upsert:false});throwIf(error)},
+  async certList(){if(role!=='admin')return [];const {data,error}=await sb.storage.from('order-pdfs').list('certs',{limit:1000,sortBy:{column:'name',order:'asc'}});throwIf(error);return (data||[]).filter(f=>f.id).map(f=>'certs/'+f.name)},
+  async putPdf(name,file,replace){const {error}=await sb.storage.from('order-pdfs').upload(name,file,{contentType:'application/pdf',upsert:!!replace});throwIf(error)},
+  async apply(row){const {error:e1}=await sb.from('intake_applied').update({superseded:true}).eq('kind',row.kind).eq('key',row.key).eq('superseded',false);throwIf(e1);
+   const {error}=await sb.from('intake_applied').insert({...row,applied_by:uid,applied_by_name:name||email||''});throwIf(error)},
+  async hours(rows){if(!rows.length)return;const {error}=await sb.from('hr_hours').insert(rows);throwIf(error)},
+  async log(row){const {error}=await sb.from('intake_log').insert({...row,user_name:name||email||''});throwIf(error)},
+  async logList(tab){let q=sb.from('intake_log').select('id,created_at,user_name,tab,file_name,kind,result,summary,resolved_at').order('created_at',{ascending:false}).limit(200);if(tab)q=q.eq('tab',tab);const {data,error}=await q;throwIf(error);return data||[]},
+  async resolve(id){const {error}=await sb.from('intake_log').update({resolved_at:new Date().toISOString(),resolved_by:uid}).eq('id',id);throwIf(error)},
+  async access(){if(role!=='admin')return {};const {data,error}=await sb.from('profiles').select('id,can_intake');throwIf(error);const m={};(data||[]).forEach(p=>m[p.id]=!!p.can_intake);return m},
+  async setAccess(id,v){const {error}=await sb.from('profiles').update({can_intake:!!v}).eq('id',id);throwIf(error)}};
+ return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,intake,get canIntakeAdmin(){return !!(live&&intakeAdmin())},get canIntakeHr(){return !!(live&&intakeHr())},get uid(){return uid},get name(){return name},get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
 })();

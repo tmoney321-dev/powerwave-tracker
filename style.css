@@ -175,3 +175,15 @@ tr.r-recal, .crd.r-recal{box-shadow:inset 4px 0 0 #c62828}
 .hr-pnums span{font-size:13px;color:#5a6573}
 .hr-pnums b{display:inline;font-size:18px;color:#1b1f24;margin-right:4px}
 @media (min-width:600px){.hr-pnums{grid-template-columns:repeat(4,minmax(0,1fr))}}
+/* file intake */
+.intake{margin:.5rem 0 1rem}
+.dropz{border:2px dashed #8aa0bd;border-radius:12px;padding:1.2rem 1rem;display:flex;flex-direction:column;gap:.3rem;align-items:center;text-align:center;cursor:pointer;background:#f6f9fc}
+.dropz b{font-size:1.05rem}.dropz.over{border-color:#1f3a5f;background:#e8f0fa}.dropz:focus{outline:2px solid #1f3a5f;outline-offset:2px}
+.icard{border:1px solid #d5dde8;border-radius:10px;padding:.6rem .8rem;margin:.5rem 0;background:#fff}
+.icard.skip{opacity:.55}.icard.look{border-color:#e0b252;background:#fffaf0}
+.ihead{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.ihead b{word-break:break-all}
+.iskip{margin-left:auto;white-space:nowrap}.iopt{display:block;margin:.35rem 0}
+.ich{margin:.4rem 0 .2rem 1.1rem;padding:0}.ich li{margin:.15rem 0}
+.warnl{color:#8a5a00}.ok{color:#1d6b33}
+.irows tr.off td{opacity:.55}.irows input.rp,.irows input.rj{min-width:9rem}
+.ibtns{margin:.6rem 0;align-items:center}.hrintake{margin-bottom:1rem}
