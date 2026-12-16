@@ -79,7 +79,7 @@ function rentalCalc(r){const out=pd(r['Out date']);const end=pd(r['Return/close 
  else if(r['Net daily']!=null&&d!=null){const dl=r['Net daily'],mo=r['Net monthly']||dl*20;spent=Math.floor(d/28)*mo+Math.min((d%28)*dl,mo)}
  else if(r['Net daily']!=null)basis='rate known, return date unknown';
  return {days:d,spent,basis,est:r['Spend kind']!=='actual'}}
-let R=[],OI={},PDFX=null;   // PDFX: live bucket listing (order no -> [file names]) or null offline   // rentals with calc; order index
+let R=[],OI={},PDFX=null,PDFALL=null;   // PDFX: live bucket listing (order no -> [file names]) or null offline   // rentals with calc; order index
 function prep(){R=(D.rentals||[]).map((r,i)=>({...r,_i:i,_c:rentalCalc(r)}));OI={};
  const get=no=>OI[no]||(OI[no]={no,o:null,lines:[]});
  (D.orders||[]).forEach(o=>get(o.Order).o=o);R.forEach(r=>get(r.Order).lines.push(r));
@@ -91,6 +91,8 @@ function prep(){R=(D.rentals||[]).map((r,i)=>({...r,_i:i,_c:rentalCalc(r)}));OI=
   x.total=L.some(r=>r._c.spent!=null)?x.actual+x.estimate:(o['Invoice total']??o['Sale/misc total']??null);
   // Live bucket listing is source of truth when available (uploaded.json can be stale).
   x.pdfs=PDFX?[...((PDFX[x.no])||[])]:[...(o['PDF files']||[])];
+  // Other-vendor PDFs: also show files the order lists in 'PDF files' (any name), when they are in the bucket. Admins only (PDFALL is null otherwise).
+  if(PDFALL&&Auth.isAdmin)for(const f of (o['PDF files']||[]))if(PDFALL.has(f)&&!x.pdfs.includes(f))x.pdfs.push(f);
   x.status=L.some(isOn)?'On rent':o.Status||(L.length&&L.every(r=>r.Status==='RETURNED')?'Returned':o.Board||'');})}
 
 /* ---------- simple list: search + <=3 filters (+ More filters), table on desktop, cards on phones ---------- */
@@ -938,7 +940,7 @@ const A={
     try{await Auth.pdfUpload(n,f,ov);ok++;line(`✓ ${n} uploaded`)}catch(e){line(`✗ ${n}: ${/exists|Duplicate/i.test(e.message)?'already exists (choose Overwrite)':e.message}`)}}
    if(ok){await loadPdfIndex();prep();toast(ok+' PDF(s) uploaded');const keep=log.innerHTML;render();const l2=document.getElementById('plog');if(l2)l2.innerHTML=keep}}}
 };
-async function loadPdfIndex(){if(!Auth.live||!Auth.isAdmin)return;try{const L=await Auth.pdfList();if(!L){PDFX=null;return}PDFX={};L.forEach(f=>{const m=/^(O[RSE]\d{6}|SRV\d{5}|RSR\d{5}|SR\d{6}|RS\d{6})/.exec(f.name);if(m)(PDFX[m[1]]=PDFX[m[1]]||[]).push(f.name)})}catch(e){PDFX=null}}
+async function loadPdfIndex(){if(!Auth.live||!Auth.isAdmin)return;try{const L=await Auth.pdfList();if(!L){PDFX=null;PDFALL=null;return}PDFX={};PDFALL=new Set(L.map(f=>f.name));L.forEach(f=>{const m=/^(O[RSE]\d{6}|SRV\d{5}|RSR\d{5}|SR\d{6}|RS\d{6})/.exec(f.name);if(m)(PDFX[m[1]]=PDFX[m[1]]||[]).push(f.name)})}catch(e){PDFX=null;PDFALL=null}}
 function toast(t){const d=document.createElement('div');d.className='toast';d.textContent=t;document.body.append(d);setTimeout(()=>d.remove(),2500)}
 function sourcesEl(){const d=document.createElement('div');
  d.innerHTML=`<h3>Sources</h3>${(D.sources||[]).map(s=>`<div class="line"><b>${esc(s.Source)}</b><div class="lm">${esc(fmtT(s.dropbox_modified||s.file_modified||s.fetched||''))}${s.present===false?' · not present':''}</div></div>`).join('')}
