@@ -79,6 +79,10 @@ function rentalCalc(r){const out=pd(r['Out date']);const end=pd(r['Return/close 
  else if(r['Net daily']!=null&&d!=null){const dl=r['Net daily'],mo=r['Net monthly']||dl*20;spent=Math.floor(d/28)*mo+Math.min((d%28)*dl,mo)}
  else if(r['Net daily']!=null)basis='rate known, return date unknown';
  return {days:d,spent,basis,est:r['Spend kind']!=='actual'}}
+let ONRENT=null;   // admin-only on-rent list rates from admin_spend.on_rent_rates (never in site_data)
+async function loadOnRentRates(){if(!Auth.live||!Auth.isAdmin){ONRENT=null;return}try{const S=await Auth.adminSpend();ONRENT=(S&&S.on_rent_rates)||null}catch(e){ONRENT=null}}
+const onRentRate=(no,bc)=>ONRENT&&bc?(ONRENT.rows||[]).find(x=>x.Order===String(no||'').toUpperCase()&&x.Barcode===String(bc).toUpperCase()&&x['Rate kind']==='list'):null;
+const listRateText=q=>[q['List daily']!=null&&'list '+usd2(q['List daily'])+'/day',q['List monthly']!=null&&'list '+usd2(q['List monthly'])+'/mo'].filter(Boolean).join(' · ')+(q['Net daily']==null?' (net unknown)':'');
 let R=[],OI={},PDFX=null,PDFALL=null;   // PDFX: live bucket listing (order no -> [file names]) or null offline   // rentals with calc; order index
 function prep(){R=(D.rentals||[]).map((r,i)=>({...r,_i:i,_c:rentalCalc(r)}));OI={};
  const get=no=>OI[no]||(OI[no]={no,o:null,lines:[]});
@@ -232,7 +236,7 @@ function openOrder(no){if(isSoftware()){toast('Order details are not available f
   'Placed by':x.who,'PO':L.map(r=>r.PO).find(v=>!blank(v)),'Job':L.map(r=>r.Job).find(v=>!blank(v)),'Ship to':L.map(r=>r['Ship to']).find(v=>!blank(v))||o['Ship to']||L.map(r=>r['Where (ship to / job)']).find(v=>!blank(v)),
   'Intellirent facility':o['Intellirent facility']||L.map(r=>r['Intellirent facility']).find(v=>!blank(v)),'Board':o.Board,'Assets':o.Assets,'Note':o.Note};
  const lines=L.map(r=>{const c=r._c;const certs=[...(r.Certs||[]),...((D.equipment||[]).filter(e=>e.Serial&&(e.Serial===r.Serial)).flatMap(e=>e.Certs||[]))];
-  const money=adm?`<div class="lm">${[r['Net daily']!=null&&usd2(r['Net daily'])+'/day',r['Net monthly']!=null&&usd2(r['Net monthly'])+'/mo',r['List daily']&&r['Net daily']==null&&'list '+usd2(r['List daily'])+'/day'].filter(Boolean).join(' · ')}</div>
+  const money=adm?`<div class="lm">${[r['Net daily']!=null&&usd2(r['Net daily'])+'/day',r['Net monthly']!=null&&usd2(r['Net monthly'])+'/mo',r['List daily']&&r['Net daily']==null&&'list '+usd2(r['List daily'])+'/day',(()=>{const q=r['List daily']==null&&r['Net daily']==null&&onRentRate(r.Order,r.Barcode);return q&&listRateText(q)})()].filter(Boolean).join(' · ')}</div>
   <div class="lm">${c.spent!=null?`<b>${usd2(c.spent)}</b> ${c.est?pill('estimate','amber'):pill('actual invoiced','green')}`:'<span class="unk">price unknown</span>'}${r['History scope']==='Carried over'?' <span class="s">carried over, may be partial</span>':''}</div>`:'';
   const calBits=[r['Cal date']&&('cal '+fD(r['Cal date'])),noCal(r)?(r['Cal status']||'No cal required'):(r['Cal exp']&&('due '+fD(r['Cal exp'])))].filter(Boolean).join(' · ');
   const certBtn=(adm&&r['Cert PDF']&&Auth.live&&Auth.pdfUrl)?`<button type="button" class="btn sec cert-open" data-cert="${esc(r['Cert PDF'])}">Cal cert</button>`:'';
@@ -294,7 +298,7 @@ async function renderOrderPdf(el){
 }
 function openRental(r){if(isSoftware()){toast('Rental details are not available for Software Access.');return}const c=r._c;openPanel(r.Item,`<p>${stPill(r)} ${oLink(r.Order)}</p>
  <div class="tots"><div><b>${c.spent!=null?usd2(c.spent):'?'}</b><span>${c.spent==null?'price unknown':c.est?'estimate':'actual invoiced'}</span></div><div><b>${c.days??''}</b><span>days</span></div></div>
- ${kv({...r,'Days out':c.days},['Item','Status','Order','Who (ordered by)','Where (ship to / job)'])}<p class="s">${esc(c.basis||'')}</p>`,'rental='+r._i)}
+ ${kv({...r,'Days out':c.days},['Item','Status','Order','Who (ordered by)','Where (ship to / job)'])}${(Auth.isAdmin&&c.spent==null&&r['List daily']==null&&onRentRate(r.Order,r.Barcode))?`<p class="s">${esc(listRateText(onRentRate(r.Order,r.Barcode)))}</p>`:''}<p class="s">${esc(c.basis||'')}</p>`,'rental='+r._i)}
 const descOf=e=>(e&&(e.Description||e.Model||e.Item||e['Make / Model']||'')).trim();
 const assetOf=e=>{for(const v of [e&&e.Asset,e&&e.Unit,e&&e['Unit ID'],e&&e.Barcode]){const u=String(v||'').trim();if(/^(PWS|R|I)\d+/i.test(u))return u.replace(/^pws/i,'PWS').replace(/^r/i,'R').replace(/^i/i,'I')}return ''};
 const serialOf=e=>{const s=String((e&&e.Serial)||'').trim();return(!s||/^n\/?a$/i.test(s))?'':s};
@@ -835,6 +839,10 @@ const V={
      {k:'Source',html:r=>pill(r.Source,r.Source==='Intellirent'?'green':(r.Source||'').startsWith('inferred')?'amber':'')},
      {k:'Ship to'},{k:'Items'},{k:'Spend',v:r=>r.Spend,html:r=>`<b>${usd2(r.Spend)}</b>`}],
     filters:[{k:'Job'},{k:'Ordered by'},{k:'Source'}]}));
+   if(S.on_rent_rates&&(S.on_rent_rates.rows||[]).length){const ORR=S.on_rent_rates.rows;
+    const t=document.createElement('div');t.className='tw';
+    t.innerHTML=`<table><thead><tr><th>Order</th><th>Asset</th><th>Item</th><th>List daily</th><th>List monthly</th><th>Net</th><th>Rate basis</th></tr></thead><tbody>${ORR.map(q=>`<tr><td>${oLink(q.Order)}</td><td>${esc(q.Barcode||'')}</td><td>${esc(q.Item||'')}</td><td>${q['List daily']!=null?usd2(q['List daily']):'?'}</td><td>${q['List monthly']!=null?usd2(q['List monthly']):'?'}</td><td>${q['Net daily']!=null?usd2(q['Net daily'])+'/day':'<span class="unk">net unknown</span>'}</td><td>${esc(q['Rate kind']==='list'?'List rate from portal Assets On Rent export; discount not confirmed':q['Price basis']||'')}</td></tr>`).join('')}</tbody></table><p class="s">List rates come from the newest Intellirent Assets On Rent export${S.on_rent_rates.source?' ('+esc(S.on_rent_rates.source)+')':''}. Where the discount is not confirmed, the net rate stays unknown.</p>`;
+    box.append(fold('On rent now: rates (admin only)',t))}
    if(S.service){const sv=S.service;box.append(fold('Service / calibration (excluded from rental spend)',Object.assign(document.createElement('p'),{className:'s',
     innerHTML:`${sv.orders||0} service orders · ${sv.lines||0} lines · invoiced ${usd2(sv.spend||0)}. ${esc(sv.note||'')}`})))}
    const cc=S.cross_check||{};
@@ -964,7 +972,7 @@ document.getElementById('gq').addEventListener('input',e=>{if(techOnly())return;
 document.getElementById('gq').addEventListener('keydown',e=>{if(techOnly())return;if(e.key==='Enter'&&e.target.value.trim()){openSearch();gsearch(e.target.value)}if(e.key==='Escape')closeSearch()});
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);const w=narrow();rz=setTimeout(()=>{if(w!==window._nw){window._nw=w;if(D)render()}},200)});
 
-(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{})])}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
+(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{}),loadOnRentRates()])}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
  setInterval(()=>{if(tab==='rentals'&&document.getElementById('panel').hidden&&!document.activeElement.matches('input,select')){prep();render()}},6*3600e3)})();
 window.addEventListener('hashchange',()=>{if(!D)return;if(fromHash())return;closePanel();const t=location.hash.slice(1);if(t&&!/=/.test(t)&&t!==tab){tab=t;render()}});
 window.addEventListener('popstate',()=>{if(!D)return;if(!/^#(order|unit|rental|job)=/.test(location.hash)){const p=document.getElementById('panel');if(!p.hidden){p.hidden=true;p.innerHTML='';document.body.classList.remove('noscroll')}}else fromHash()});
