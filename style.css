@@ -211,3 +211,23 @@ tr.r-recal, .crd.r-recal{box-shadow:inset 4px 0 0 #c62828}
 @media (max-width:900px){.eqt tr.tagrow{margin-top:-10px;border-radius:0 0 12px 12px;background:#f6f9fd}.eqt tr.tagrow td{display:block;padding:.1rem 0 .4rem}.eqt tr.tagrow td::before{display:none}}
 .eqt td.amt,.kpi.money b{white-space:nowrap}.kpi.money{border-color:#9fc7a8;background:#f1f8f2}
 .eqt .e_rate{min-width:4.5rem}
+
+/* ---- Equipment transfers ---- */
+.xf{display:flex;flex-direction:column;gap:10px}
+.xf-l{display:flex;flex-direction:column;gap:4px;font-weight:600}
+.xf-l input,.xf-l select,.xf-l textarea{font:inherit;font-weight:400;padding:10px;border:1px solid #c5ccd6;border-radius:10px;min-height:44px;width:100%;box-sizing:border-box}
+.xf-opts{display:flex;flex-direction:column;gap:6px}
+.xf-opts label{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid #d8dde4;border-radius:10px;min-height:44px;background:#fff}
+.xf-opts input{width:20px;height:20px}
+.xf-results{display:flex;flex-direction:column;gap:6px;max-height:45vh;overflow:auto}
+.xf-hit{text-align:left;background:#fff;color:#1b1f24;border:1px solid #d8dde4;border-radius:10px;padding:10px 12px;min-height:44px}
+.xf-picked{background:#eef3f9;border-radius:10px;padding:10px 12px}
+.xf-addbar{margin:4px 0 10px}
+.xf-addbar button{min-height:44px}
+.me-actions .me-xfer{min-height:40px}
+.me-rent{display:inline-block;background:#e3e8ef;color:#1f3a5f;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:4px}
+div.me-card{cursor:pointer}
+.xf-away{margin-top:16px}
+.xf-away h3{font-size:1em;margin:0 0 6px}
+.xf-away-row{background:#f3f5f7;border-radius:10px;padding:8px 12px;margin-bottom:6px}
+.xf [hidden],.xf-results[hidden]{display:none!important}

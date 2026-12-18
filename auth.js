@@ -79,6 +79,21 @@ const Auth=(()=>{
   const {data,error}=await sb.from('equipment_confirmation_latest').select('unit,serial,tech_name,status,confirmed_at');
   if(error)throw error;
   return data||[]}
+ /* Equipment transfers (table equipment_transfers). Live holder overlay; does not edit the tracker xlsx. */
+ async function listTransferLatest(){
+  if(!sb)return [];
+  const {data,error}=await sb.from('equipment_transfer_latest').select('id,kind,unit,serial,barcode,rental_order,item_label,action,from_holder,to_holder,dest_type,source_type,source_detail,note,actor_name,transferred_at');
+  if(error)throw error;return data||[];
+ }
+ async function listTransfers(limit){
+  if(!sb)return [];
+  const {data,error}=await sb.from('equipment_transfers').select('id,created_at,actor_name,actor_email,actor_is_admin,action,kind,unit,serial,barcode,rental_order,item_label,from_holder,to_holder,dest_type,source_type,source_detail,note').order('created_at',{ascending:false}).limit(limit||500);
+  if(error)throw error;return data||[];
+ }
+ async function addTransfer(row){
+  const {error}=await sb.from('equipment_transfers').insert(row);
+  if(error)throw error;
+ }
  async function addConfirmation({unit,serial,tech_name,status}){
   if(!sb)throw new Error('Open the live site while signed in.');
   if(status!=='confirmed'&&status!=='not_mine')throw new Error('Invalid confirmation');
@@ -122,5 +137,5 @@ const Auth=(()=>{
   async save(row){const {id,...r}=row;if(id){const {data,error}=await sb.from('estimates').update(r).eq('id',id).select('id').single();throwIf(error);return data.id}
    const {data,error}=await sb.from('estimates').insert({...r,author_name:name||email||''}).select('id').single();throwIf(error);return data.id},
   async del(id){const {error}=await sb.from('estimates').delete().eq('id',id);throwIf(error)}};
- return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,intake,est,get canIntakeAdmin(){return !!(live&&intakeAdmin())},get canIntakeHr(){return !!(live&&intakeHr())},get uid(){return uid},get name(){return name},get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
+ return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,listTransferLatest,listTransfers,addTransfer,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,intake,est,get canIntakeAdmin(){return !!(live&&intakeAdmin())},get canIntakeHr(){return !!(live&&intakeHr())},get uid(){return uid},get name(){return name},get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
 })();

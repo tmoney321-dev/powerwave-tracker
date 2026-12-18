@@ -34,17 +34,18 @@ const pCanon=n=>{const k=pKey(n);return PC_ALIAS[k]||k};
 const pColor=n=>{const k=pCanon(n);if(NOPERSON.test(k))return '';if(PC_DB[k])return PC_DB[k];if(/^(OFFICE|AT OFFICE|LEASE|DAMAGED)\b/.test(k))return '';if(PERSON_COLORS[k])return PERSON_COLORS[k];let h=0;for(const c of k)h=(h*31+c.charCodeAt(0))>>>0;return PAL[h%PAL.length]};
 const placeLabel=n=>{const s=String(n||''),k=pKey(s);if(/^AT OFFICE\b/.test(k))return s.replace(/^AT OFFICE/i,'At office');if(/^OFFICE\b/.test(k))return /^OFFICE(?:\s*\/\s*SPARE)?$/.test(k)?'At office':s.replace(/^OFFICE(?:\s*\/\s*spare)?/i,'At office');return s};
 const atIntellirent=e=>/^At Intellirent for cal/i.test(String(e&&e.Status||''));
-let SITE_CONF={};
+let SITE_CONF={}, SITE_CONF_T={};
 const eqKey=e=>`${(e&&e.Unit)||''}|${(e&&e.Serial)||''}`;
 const confOf=e=>SITE_CONF[eqKey(e)]||null;
-const siteConfirmed=e=>(confOf(e)||{}).status==='confirmed';
-const markedNotMine=e=>(confOf(e)||{}).status==='not_mine';
-const awaitingConfirm=e=>!!(e&&e._unconfirmed)&&!siteConfirmed(e)&&!markedNotMine(e);
+let siteConfirmed=e=>(confOf(e)||{}).status==='confirmed';
+let markedNotMine=e=>(confOf(e)||{}).status==='not_mine';
+let awaitingConfirm=e=>!!(e&&e._unconfirmed)&&!siteConfirmed(e)&&!markedNotMine(e);
 async function refreshConfirmations(){
-  SITE_CONF={};
+  SITE_CONF={};SITE_CONF_T={};
   if(!Auth.live||!Auth.listConfirmations)return;
   const rows=await Auth.listConfirmations();
-  (rows||[]).forEach(r=>{SITE_CONF[`${r.unit||''}|${r.serial||''}`]=r});
+  SITE_CONF_T={};
+  (rows||[]).forEach(r=>{SITE_CONF[`${r.unit||''}|${r.serial||''}`]=r;SITE_CONF_T[`${r.unit||''}|${r.serial||''}|${r.tech_name||''}`]=r});
 }
 const statusTone=e=>{
   if(siteConfirmed(e))return 'green';
@@ -532,6 +533,231 @@ const kpis=items=>{const k=document.createElement('div');k.className='kpis';k.in
 const groupOrders=(title,L)=>{const nos=[...new Set(L.map(r=>r.Order))].map(n=>OI[n]).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
  openPanel(title,`<p class="s">${nos.length} orders · tap one for detail</p>${nos.map(x=>`<div class="line"><div class="lt">${oLink(x.no)} <span class="s">${fD(x.date)}</span> <b style="float:right">${usd(x.total)}</b></div><div class="lm">${esc(x.who)} · ${esc(x.where)}</div></div>`).join('')}`)};
 
+
+/* ---------- Equipment transfers (live, table equipment_transfers). Site-only; never touches the tracker xlsx or Dropbox. ---------- */
+let XFER_LATEST=[], XFER_BASE=null, XBASE_EQ=null;
+const xferCanUse=()=>!!(Auth.live&&Auth.listTransferLatest&&myTechName()&&(Auth.isAdmin||Auth.role==='user'));
+const xferRoster=()=>[...new Set(Object.values((D&&D.tech_emails)||{}))].sort((a,b)=>a.localeCompare(b));
+const rentalUnitKey=r=>{const bc=String(r.Barcode||'').trim();return bc?{unit:bc,serial:String(r.Serial||'').trim()}:{unit:String(r.Order||'').trim(),serial:String(r.Serial||'').trim()}};
+const xferKey=(kind,unit,serial)=>`${kind}|${unit||''}|${serial||''}`;
+function xferLatestMap(){const m={};XFER_LATEST.forEach(t=>{m[xferKey(t.kind,t.unit,t.serial)]=t});return m}
+function xferBase(){
+  if(!XFER_BASE||XFER_BASE.D!==D){
+    XFER_BASE={D,people:JSON.parse(JSON.stringify(D.people_equipment||[]))};
+    XBASE_EQ=new Map((D.equipment||[]).map(e=>[e,{Holder:e.Holder,'Tech name':e['Tech name']}]));
+  }
+  return XFER_BASE;
+}
+const XFER_PLACES=['Office','Job Trailer'];
+function rentalAsUnit(r){
+  const k=rentalUnitKey(r);
+  return {Unit:k.unit,Serial:k.serial,Asset:String(r.Barcode||'').trim(),Model:r.Item||r.Description||'',Description:r.Description||r.Item||'',
+    'Cal date':'','Due date':r['Cal exp']||'','Cert PDF':'','Holder':'','Status':'ON RENT',_rental:true,_order:r.Order,_no_cal:r._no_cal,'Cal status':r['Cal status']};
+}
+function applyTransfers(){
+  if(!D)return;
+  const base=xferBase();
+  D.people_equipment=JSON.parse(JSON.stringify(base.people));
+  (D.equipment||[]).forEach(e=>{const b=XBASE_EQ.get(e);if(b){e.Holder=b.Holder;e['Tech name']=b['Tech name'];delete e._xfer}});
+  D._xferAway={};
+  if(!XFER_LATEST.length)return;
+  const people=D.people_equipment;
+  const findPerson=n=>people.find(p=>p.name===n&&(n==='Job Trailer'?p.location:!p.location))||people.find(p=>p.name===n);
+  const eqBy={};(D.equipment||[]).forEach(e=>{eqBy[`${e.Unit||''}|${e.Serial||''}`]=e});
+  const rentBy={};(D.rentals||[]).forEach(r=>{if(String(r.Status).startsWith('ON RENT')){const k=rentalUnitKey(r);rentBy[`${k.unit}|${k.serial}`]=r}});
+  XFER_LATEST.forEach(t=>{
+    const uk=`${t.unit||''}|${t.serial||''}`;
+    let item=null, fromList=null;
+    if(t.kind==='owned'){
+      for(const p of people){const i=(p.units||[]).findIndex(u=>`${u.Unit||''}|${u.Serial||''}`===uk);if(i>=0){item=p.units.splice(i,1)[0];fromList=p.name;break}}
+      const eq=eqBy[uk];
+      if(!item&&eq)item={Unit:eq.Unit,Model:eq.Model,Serial:eq.Serial,Description:eq.Description||'','Asset':eq.Asset||'','Cal date':eq['Cal date'],'Due date':eq['Due date'],
+        'Cal tag':eq['Cal tag'],'Cal status':eq['Cal status'],_no_cal:eq._no_cal,_recal:eq._recal,'Needs recal':eq['Needs recal']||'','Cert note':eq['Cert note']||'','Cert PDF':eq['Cert PDF']||'',
+        Holder:eq.Holder,Status:eq.Status,'Status label':eq['Status label'],'Tech name':eq['Tech name']||''};
+      if(eq){eq._xfer=t;eq['Tech name']=xferRoster().includes(t.to_holder)||XFER_PLACES.includes(t.to_holder)?t.to_holder:'';
+        eq.Holder=t.to_holder==='Office'?'OFFICE':t.to_holder==='Other'?('Other'+(t.note?': '+t.note:'')):t.to_holder}
+    }else{
+      const r=rentBy[uk];if(!r)return; // rental no longer on rent: transfer no longer applies
+      item=rentalAsUnit(r);fromList='Intellirent';
+    }
+    if(!item)return;
+    item._xfer=t;item._xferFrom=t.from_holder||fromList||'';
+    const to=t.to_holder;
+    if(xferRoster().includes(to)||XFER_PLACES.includes(to)){
+      let p=findPerson(to);
+      if(!p){p={name:to,location:XFER_PLACES.includes(to),units:[]};people.push(p)}
+      p.units=p.units||[];p.units.push(item);
+    }else{
+      D._xferAway[xferKey(t.kind,t.unit,t.serial)]={item,t};
+    }
+  });
+}
+async function refreshTransfers(){
+  XFER_LATEST=[];
+  if(!Auth.live||!Auth.listTransferLatest)return;
+  try{XFER_LATEST=await Auth.listTransferLatest()||[]}catch(e){XFER_LATEST=[]}
+  applyTransfers();
+}
+// Confirmation state that respects transfers.
+const xferOf=e=>e&&e._xfer||null;
+const _siteConfirmed0=siteConfirmed, _markedNotMine0=markedNotMine, _awaitingConfirm0=awaitingConfirm;
+siteConfirmed=function(e){
+  const t=xferOf(e);if(!t)return _siteConfirmed0(e);
+  if(t.action==='claim')return true;            // a tech adding a unit to their own list counts as confirmed by them
+  const c=SITE_CONF_T[`${e.Unit||''}|${e.Serial||''}|${t.to_holder}`];
+  return !!(c&&c.status==='confirmed'&&c.tech_name===t.to_holder&&new Date(c.confirmed_at)>=new Date(t.transferred_at));
+};
+markedNotMine=function(e){
+  const t=xferOf(e);if(!t)return _markedNotMine0(e);
+  const c=SITE_CONF_T[`${e.Unit||''}|${e.Serial||''}|${t.to_holder}`];
+  return !!(c&&c.status==='not_mine'&&c.tech_name===t.to_holder&&new Date(c.confirmed_at)>=new Date(t.transferred_at));
+};
+awaitingConfirm=function(e){
+  const t=xferOf(e);if(!t)return _awaitingConfirm0(e);
+  if(t.action==='claim')return false;
+  if(!xferRoster().includes(t.to_holder))return false;
+  return !siteConfirmed(e)&&!markedNotMine(e);
+};
+function xferAwaySection(p){
+  // Units this person sent to Intellirent or to "Other": shown under their own list so they can see where it went.
+  if(!D||!D._xferAway||p.location)return;
+  const rows=Object.values(D._xferAway).filter(x=>x.t.from_holder===p.name||(x.t.kind==='rental'&&x.t.actor_name===p.name&&x.t.from_holder==='Intellirent'));
+  if(!rows.length)return;
+  const d=document.createElement('div');d.className='xf-away';
+  d.innerHTML=`<h3>Moved off this list</h3>`+rows.map(({item,t})=>`<div class="xf-away-row"><b>${esc(descOf(item)||item.Unit||'')}</b> <span class="s">${esc(assetOf(item)||item.Unit||'')}${serialOf(item)?` &middot; S/N ${esc(serialOf(item))}`:''}</span><div class="s">${t.to_holder==='Intellirent'?'Back to Intellirent':'Other: '+esc(t.note||'')} &middot; ${esc(fmtT(t.transferred_at))}</div></div>`).join('');
+  app.append(d);
+}
+const xferHolderLabel=h=>h==='Office'?'Shop/Office':h==='Intellirent'?'Intellirent':h==='MISSING'?'no one (missing)':(h||'');
+function xferNoteHTML(e){
+  const t=xferOf(e);if(!t)return '';
+  const when=fmtT(t.transferred_at);
+  if(t.action==='claim')return `<div class="me-site-note">Added by ${esc(t.actor_name||t.to_holder)} ${esc(when)}${t.from_holder?` (from ${esc(xferHolderLabel(t.from_holder))})`:''}</div>`;
+  return `<div class="me-site-note">Transferred from ${esc(xferHolderLabel(t.from_holder))} by ${esc(t.actor_name||'')} ${esc(when)}${t.note?`. Note: ${esc(t.note)}`:''}</div>`;
+}
+function xferCatalog(){
+  const out=[], m=xferLatestMap(), base=xferBase();
+  const snap={};
+  base.people.forEach(p=>(p.units||[]).forEach(u=>{snap[`${u.Unit||''}|${u.Serial||''}`]=p.name}));
+  (D.equipment||[]).forEach(e=>{
+    const uk=`${e.Unit||''}|${e.Serial||''}`, t=m[xferKey('owned',e.Unit,e.Serial)];
+    out.push({kind:'owned',unit:e.Unit||'',serial:e.Serial||'',label:descOf(e)||e.Model||e.Unit||'',asset:assetOf(e),holder:t?t.to_holder:(snap[uk]||'MISSING'),model:e.Model||''});
+  });
+  (D.rentals||[]).forEach(r=>{
+    if(!String(r.Status).startsWith('ON RENT'))return;
+    const k=rentalUnitKey(r), t=m[xferKey('rental',k.unit,k.serial)];
+    out.push({kind:'rental',unit:k.unit,serial:k.serial,label:(r.Description||r.Item||'')+' (rental '+r.Order+')',asset:r.Barcode||'',holder:t?t.to_holder:'Intellirent',model:r.Item||'',barcode:r.Barcode||'',order:r.Order});
+  });
+  return out;
+}
+function xferErr(err){const m=String(err&&err.message||err||'');
+  if(/row-level security/i.test(m))return 'Not allowed: you can only move units on your own list.';
+  return m||'Could not save transfer'}
+function openTransferOut(e,holderName){
+  const mine=myTechName(), isAdmin=!!Auth.isAdmin;
+  const kind=e._rental?'rental':'owned';
+  const roster=xferRoster().filter(n=>n!==holderName);
+  const p=openPanel('Transfer '+(descOf(e)||e.Unit||'unit'),`<div class="xf">
+    <p class="s">${esc(assetOf(e))}${serialOf(e)?` &middot; S/N ${esc(serialOf(e))}`:''}${e._rental?` &middot; rental ${esc(e._order||'')}`:''}<br>Currently on: <b>${esc(holderName)}</b></p>
+    <label class="xf-l">Where is it going? (required)</label>
+    <div class="xf-opts">
+      <label><input type="radio" name="xfto" value="tech"> Another tech</label>
+      <label><input type="radio" name="xfto" value="shop_office"> Shop/Office</label>
+      ${kind==='rental'?`<label><input type="radio" name="xfto" value="intellirent"> Back to Intellirent</label>`:''}
+      <label><input type="radio" name="xfto" value="other"> Other (note required)</label>
+    </div>
+    <label class="xf-l" id="xftechl" hidden>Which tech?<select id="xftech"><option value="">Choose a tech</option>${roster.map(n=>`<option>${esc(n)}</option>`).join('')}</select></label>
+    <label class="xf-l">Note <span class="s" id="xfnotereq">(optional)</span><textarea id="xfnote" rows="2" maxlength="500" placeholder="Anything the office should know"></textarea></label>
+    <p class="warn" id="xfmsg" hidden></p>
+    <div class="me-actions"><button type="button" id="xfgo">Transfer</button><button type="button" class="sec" id="xfcancel">Cancel</button></div>
+  </div>`);
+  const msg=t=>{const m=p.querySelector('#xfmsg');m.hidden=!t;m.textContent=t||''};
+  p.querySelectorAll('input[name=xfto]').forEach(r=>r.onchange=()=>{
+    p.querySelector('#xftechl').hidden=r.value!=='tech';
+    p.querySelector('#xfnotereq').textContent=r.value==='other'?'(required)':'(optional)';
+  });
+  p.querySelector('#xfcancel').onclick=closePanel;
+  p.querySelector('#xfgo').onclick=async()=>{
+    const sel=p.querySelector('input[name=xfto]:checked');
+    const note=p.querySelector('#xfnote').value.trim();
+    if(!sel)return msg('Choose where it is going.');
+    let to='', dt=sel.value;
+    if(dt==='tech'){to=p.querySelector('#xftech').value;if(!to)return msg('Choose which tech it is going to.')}
+    else if(dt==='shop_office')to='Office';
+    else if(dt==='intellirent')to='Intellirent';
+    else {to='Other';if(!note)return msg('Add a note saying where it is going.')}
+    const btn=p.querySelector('#xfgo');btn.disabled=true;
+    try{
+      await Auth.addTransfer({action:isAdmin&&holderName!==mine?'admin_move':'transfer_out',kind,unit:e.Unit||'',serial:e.Serial||'',
+        barcode:kind==='rental'?(e.Asset||null):null,rental_order:kind==='rental'?(e._order||null):null,
+        item_label:descOf(e)||'',to_holder:to,dest_type:dt,note:note||null});
+      closePanel();await refreshTransfers();render();toast('Transferred to '+xferHolderLabel(to));
+    }catch(err){btn.disabled=false;msg(xferErr(err))}
+  };
+}
+function openAddToList(){
+  const mine=myTechName();
+  const cat=xferCatalog().filter(x=>x.holder!==mine);
+  const roster=xferRoster().filter(n=>n!==mine);
+  let picked=null;
+  const p=openPanel('Add equipment to my list',`<div class="xf">
+    <label class="xf-l">Find the unit (unit, serial, or model)<input type="search" id="xfq" placeholder="e.g. PWS00036, 18184, Fluke" autocomplete="off"></label>
+    <div class="xf-results" id="xfres"></div>
+    <div id="xfpicked" class="xf-picked" hidden></div>
+    <div id="xfsrcbox" hidden>
+      <label class="xf-l">Where did you get it? (required)</label>
+      <div class="xf-opts">
+        <label><input type="radio" name="xfsrc" value="tech"> From another tech</label>
+        <label><input type="radio" name="xfsrc" value="shop_office"> Shop/Office</label>
+        <label><input type="radio" name="xfsrc" value="intellirent"> Intellirent pickup</label>
+        <label><input type="radio" name="xfsrc" value="other"> Other (note required)</label>
+      </div>
+      <label class="xf-l" id="xfsrcdl" hidden>Which tech?<select id="xfsrcd"><option value="">Choose a tech</option>${roster.map(n=>`<option>${esc(n)}</option>`).join('')}</select></label>
+      <label class="xf-l">Note <span class="s" id="xfnotereq">(optional)</span><textarea id="xfnote" rows="2" maxlength="500"></textarea></label>
+      <div class="me-actions"><button type="button" id="xfgo">Add to my list</button><button type="button" class="sec" id="xfcancel">Cancel</button></div>
+    </div>
+    <p class="warn" id="xfmsg" hidden></p>
+  </div>`);
+  const msg=t=>{const m=p.querySelector('#xfmsg');m.hidden=!t;m.textContent=t||''};
+  const draw=()=>{
+    const q=p.querySelector('#xfq').value.trim().toLowerCase();
+    const box=p.querySelector('#xfres');
+    if(picked){box.innerHTML='';return}
+    if(!q){box.innerHTML='<p class="s">Type to search owned equipment and current rentals.</p>';return}
+    const terms=q.split(/\s+/);
+    const hits=cat.filter(x=>{const s=`${x.unit} ${x.serial} ${x.label} ${x.model} ${x.asset} ${x.order||''}`.toLowerCase();return terms.every(t=>s.includes(t))}).slice(0,30);
+    box.innerHTML=hits.length?hits.map((x,i)=>`<button type="button" class="xf-hit" data-i="${i}"><b>${esc(x.label)}</b><div class="s">${esc(x.asset||x.unit)}${x.serial?` &middot; S/N ${esc(x.serial)}`:''} &middot; now: ${esc(xferHolderLabel(x.holder))}</div></button>`).join(''):'<p class="s">No match.</p>';
+    box.querySelectorAll('.xf-hit').forEach(b=>b.onclick=()=>{
+      picked=hits[+b.dataset.i];
+      const pk=p.querySelector('#xfpicked');pk.hidden=false;
+      pk.innerHTML=`<b>${esc(picked.label)}</b><div class="s">${esc(picked.asset||picked.unit)}${picked.serial?` &middot; S/N ${esc(picked.serial)}`:''} &middot; now: ${esc(xferHolderLabel(picked.holder))}</div><button type="button" class="sec sm" id="xfunpick">Choose a different unit</button>`;
+      p.querySelector('#xfsrcbox').hidden=false;p.querySelector('#xfq').closest('label').hidden=true;draw();
+      pk.querySelector('#xfunpick').onclick=()=>{picked=null;pk.hidden=true;p.querySelector('#xfsrcbox').hidden=true;p.querySelector('#xfq').closest('label').hidden=false;draw()};
+    });
+  };
+  p.querySelector('#xfq').oninput=draw;draw();
+  p.querySelectorAll('input[name=xfsrc]').forEach(r=>r.onchange=()=>{
+    p.querySelector('#xfsrcdl').hidden=r.value!=='tech';
+    p.querySelector('#xfnotereq').textContent=r.value==='other'?'(required)':'(optional)';
+  });
+  p.querySelector('#xfcancel').onclick=closePanel;
+  p.querySelector('#xfgo').onclick=async()=>{
+    if(!picked)return msg('Pick a unit first.');
+    const sel=p.querySelector('input[name=xfsrc]:checked');
+    const note=p.querySelector('#xfnote').value.trim();
+    if(!sel)return msg('Say where you got it.');
+    let sd=null;
+    if(sel.value==='tech'){sd=p.querySelector('#xfsrcd').value;if(!sd)return msg('Choose which tech it came from.')}
+    if(sel.value==='other'&&!note)return msg('Add a note saying where you got it.');
+    const btn=p.querySelector('#xfgo');btn.disabled=true;
+    try{
+      await Auth.addTransfer({action:'claim',kind:picked.kind,unit:picked.unit,serial:picked.serial,
+        barcode:picked.kind==='rental'?(picked.barcode||null):null,rental_order:picked.kind==='rental'?(picked.order||null):null,
+        item_label:picked.label,to_holder:mine,dest_type:'tech',source_type:sel.value,source_detail:sd,note:note||null});
+      closePanel();await refreshTransfers();if(state.myeq)state.myeq.person=mine;render();toast('Added to your list');
+    }catch(err){btn.disabled=false;msg(xferErr(err))}
+  };
+}
+
 const V={
  expiredcals(){head('Expired Cal Sheets');if(!Auth.isAdmin){app.insertAdjacentHTML('beforeend','<p class="warn">Admins only.</p>');return}
   const box=document.createElement('div');box.innerHTML='<p class="s">Loading expired cal sheets…</p>';app.append(box);
@@ -584,6 +810,7 @@ const V={
  },
 
  myeq(){head('My Equipment');
+  applyTransfers();
   const people=(D.people_equipment||[]).map(p=>({...p,units:(p.units||[]).map(e=>({...e,_d:dueInfo(e)}))}));
   const mine=myTechName();
   const isTrailer=p=>!!(p.location&&p.name==='Job Trailer');
@@ -620,8 +847,14 @@ const V={
   }
   visible=visible.filter(p=>p.name===st.person);
   const p=visible[0];
+  if(xferCanUse()&&p.name===mine&&!p.location){
+    const ab=document.createElement('div');ab.className='me-actions xf-addbar';
+    ab.innerHTML='<button type="button" class="sec" id="xf_add">+ Add equipment to my list</button>';
+    app.append(ab);ab.querySelector('#xf_add').onclick=openAddToList;
+  }
   if(!p.units.length){
     app.insertAdjacentHTML('beforeend', `<p>No confirmed equipment is assigned to <b>${esc(p.name)}</b> right now.</p>`);
+    xferAwaySection(p);
     return;
   }
   p.units=[...p.units].sort((a,b)=>(a._d.n??9e9)-(b._d.n??9e9));
@@ -631,6 +864,7 @@ const V={
     app.insertAdjacentHTML('beforeend', `<p class="s"><span class="me-unc">Unconfirmed</span> ${unc} unit${unc===1?'':'s'} on this list still need a confirmation.</p>`);
   }
   const canAct=!!(myTechName()&&p.name===myTechName()&&!p.location);
+  const canXfer=!!(xferCanUse()&&((!p.location&&p.name===mine)||(Auth.isAdmin&&p.name!=='Job Trailer')));
   const list=document.createElement('div');list.className='me-list';
   list.innerHTML=p.units.map((e,i)=>{
     const d=e._d, s=soonInfo(e), tag=tagHTML(tagOf(e).t)||tagDot(e);
@@ -644,18 +878,21 @@ const V={
       :`<div class="me-cert missing">Cert not on file</div>`;
     let actions='';
     if(canAct&&(pending||notMine)){
-      actions=`<div class="me-actions"><button type="button" class="sec me-confirm" data-i="${i}" data-act="confirmed">Confirm I have this</button>`
-        +(notMine&&!pending?'':`<button type="button" class="sec me-confirm" data-i="${i}" data-act="not_mine">I don't have this</button>`)
-        +`</div>`;
+      actions=`<button type="button" class="sec me-confirm" data-i="${i}" data-act="confirmed">Confirm I have this</button>`
+        +(notMine&&!pending?'':`<button type="button" class="sec me-confirm" data-i="${i}" data-act="not_mine">I don't have this</button>`);
     }
+    if(canXfer)actions+=`<button type="button" class="sec me-xfer" data-i="${i}">Transfer</button>`;
+    if(actions)actions=`<div class="me-actions">${actions}</div>`;
+    const xnote=xferNoteHTML(e);
+    const rentTag=e._rental?`<span class="me-rent">Rental ${esc(e._order||'')}</span>`:'';
     const cls=`me-card${needsRecal(e)?' needs-recal':''}${s?' soon-card '+s.k:''}${atIntellirent(e)?' at-cal':''}${pending||notMine?' unconfirmed':''}`;
-    const inner=`<div class="me-top"><b>${esc(descOf(e)||e.Model||e.Unit||'')}</b> ${recalBadge(e)}${pending?`<span class="me-unc">Unconfirmed</span>`:''}</div>
+    const inner=`<div class="me-top"><b>${esc(descOf(e)||e.Model||e.Unit||'')}</b> ${recalBadge(e)}${rentTag}${pending?`<span class="me-unc">Unconfirmed</span>`:''}</div>
       ${atCal}
       <div class="me-meta">${assetOf(e)?`<span class="me-asset">${esc(assetOf(e))}</span>`:''}${serialOf(e)?`<span>S/N ${esc(serialOf(e))}</span>`:''}
         <span>Cal ${e['Cal date']?esc(fD(e['Cal date'])):'\u2014'}</span>
         <span>Due ${noCal(e)?'\u2014':(e['Due date']?`<span class="due ${dueCls}">${esc(fD(e['Due date']))}</span>`:'\u2014')}</span>
-        ${s?soonHTML(s):''} ${tag}</div>${cert}${typo}${siteNote}${actions}`;
-    if(pending||notMine) return `<div class="${cls}" data-i="${i}">${inner}</div>`;
+        ${s?soonHTML(s):''} ${tag}</div>${cert}${typo}${siteNote}${xnote}${actions}`;
+    if(pending||notMine||canXfer) return `<div class="${cls}" data-i="${i}">${inner}</div>`;
     return `<button type="button" class="${cls}" data-i="${i}">${inner}</button>`;
   }).join('');
   const openCert=async(e)=>{
@@ -667,6 +904,8 @@ const V={
     }catch(err){toast(err.message||'Could not open cert')}
   };
   list.querySelectorAll('button.me-card').forEach(btn=>btn.onclick=()=>openCert(p.units[+btn.dataset.i]));
+  if(canXfer)list.querySelectorAll('div.me-card').forEach(card=>{card.onclick=ev=>{if(ev.target.closest('button'))return;openCert(p.units[+card.dataset.i])}});
+  list.querySelectorAll('.me-xfer').forEach(btn=>btn.onclick=ev=>{ev.preventDefault();ev.stopPropagation();openTransferOut(p.units[+btn.dataset.i],p.name)});
   list.querySelectorAll('.me-open-cert').forEach(btn=>btn.onclick=ev=>{ev.preventDefault();ev.stopPropagation();openCert(p.units[+btn.dataset.i])});
   list.querySelectorAll('.me-confirm').forEach(btn=>btn.onclick=async ev=>{
     ev.preventDefault();ev.stopPropagation();
@@ -678,6 +917,7 @@ const V={
     }catch(err){toast(err.message||'Could not save confirmation')}
   });
   app.append(list);
+  xferAwaySection(p);
 
  },
  equipment(){head('Equipment');
@@ -856,7 +1096,7 @@ const V={
  },
 
  admin(){head('Admin');if(!Auth.isAdmin){app.insertAdjacentHTML('beforeend','<p>Admins only.</p>');return}
-  const SUB=[['users','Users'],['colors','Employee colors'],['data','Data status'],['pdfs','Order PDFs'],...(Auth.canIntakeAdmin?[['intake','File intake']]:[])];const cur=SUB.some(x=>x[0]===state.adminSub)?state.adminSub:'users';
+  const SUB=[['users','Users'],['colors','Employee colors'],['data','Data status'],['pdfs','Order PDFs'],['transfers','Equipment transfers'],...(Auth.canIntakeAdmin?[['intake','File intake']]:[])];const cur=SUB.some(x=>x[0]===state.adminSub)?state.adminSub:'users';
   const b=document.createElement('div');b.className='qf adm';b.innerHTML=SUB.map(([k,l])=>`<button class="${k===cur?'on':''}" data-s="${k}">${l}</button>`).join('');
   b.querySelectorAll('button').forEach(x=>x.onclick=()=>{state.adminSub=x.dataset.s;render()});app.append(b);
   if(!Auth.live&&cur!=='data')app.insertAdjacentHTML('beforeend','<p class="warn">Offline / local copy: this admin feature needs the live site (Supabase backend). Shown read-only.</p>');
@@ -874,7 +1114,7 @@ function intakeKnown(hrRows){const pk=s=>String(s||'').toUpperCase().replace(/[^
  (hrRows||[]).forEach(r=>r.person_name&&people.add(r.person_name));
  const jobs=new Set([...((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job),...(hrRows||[]).map(r=>r.job_name),...(D.rentals||[]).map(r=>r.Job)].filter(j=>j&&j!=='Unassigned'));
  return {people:[...people].sort(),jobs:[...jobs].sort(),aliases}}
-async function intakeRefresh(){try{D=await Auth.start();await Intake.overlay(D);await loadPdfIndex();prep()}catch(e){toast('Reload failed: '+e.message)}render()}
+async function intakeRefresh(){try{D=await Auth.start();await Intake.overlay(D);XFER_BASE=null;applyTransfers();await loadPdfIndex();prep()}catch(e){toast('Reload failed: '+e.message)}render()}
 /* ---------- Admin sub-views ---------- */
 const COLORDEF=n=>{const k=pKey(n);let h=0;for(const c of k)h=(h*31+c.charCodeAt(0))>>>0;return PERSON_COLORS[k]||PAL[h%PAL.length]};
 function peopleSeen(){const c={};const add=n=>{if(blank(n))return;const k=pKey(n);if(NOPERSON.test(k)||/^(OFFICE|LEASE|DAMAGED)/.test(k))return;c[n]=(c[n]||0)+1};
@@ -928,6 +1168,20 @@ const A={
    tr.querySelector('.c_del').onclick=async()=>{if(!confirm(`Remove ${r.name} and its aliases?`))return;try{await Auth.delColor(r.name);setPersonColors(await Auth.colors());render()}catch(e){toast('Failed: '+e.message)}}});
   box.querySelector('#np_go').onclick=()=>{const n=box.querySelector('#np_n').value.trim();if(!n)return toast('Enter a name');save({name:n,color:box.querySelector('#np_c').value,aliases:al(box.querySelector('#np_a').value)},'Added '+n)};
   box.querySelectorAll('.um').forEach(b=>b.onclick=()=>{box.querySelector('#np_n').value=b.dataset.n;box.querySelector('#np_n').focus()})},
+ async transfers(box){
+  if(!Auth.isAdmin){box.innerHTML='<p>Admins only.</p>';return}
+  box.innerHTML='<p class="s">Loading transfers...</p>';
+  let rows=[];
+  try{rows=await Auth.listTransfers(1000)}catch(e){box.innerHTML=`<p class="warn">Could not load transfers: ${esc(e.message||e)}</p>`;return}
+  const actLabel=a=>a==='claim'?'Added to own list':a==='admin_move'?'Admin move':'Transfer out';
+  const srcLabel=t=>t.action!=='claim'?'':(t.source_type==='tech'?('From '+(t.source_detail||'another tech')):t.source_type==='shop_office'?'From Shop/Office':t.source_type==='intellirent'?'Intellirent pickup':'Other');
+  const head='<h2>Equipment transfers</h2><p class="s">Live moves techs and admins made on the site, newest first. The tracker spreadsheet is not changed.</p>';
+  if(!rows.length){box.innerHTML=head+'<p>No transfers yet.</p>';return}
+  box.innerHTML=head+`<div class="tw"><table class="xf-log"><thead><tr><th>When</th><th>By</th><th>Action</th><th>Unit</th><th>From</th><th>To</th><th>Said source</th><th>Note</th></tr></thead><tbody>`+
+   rows.map(t=>`<tr><td data-l="When">${esc(fmtT(t.created_at))}</td><td data-l="By">${esc(t.actor_name||t.actor_email||'')}${t.actor_is_admin?' <small class="s">(admin)</small>':''}</td><td data-l="Action">${esc(actLabel(t.action))}</td>`+
+    `<td data-l="Unit"><b>${esc(t.item_label||t.unit)}</b><div class="s">${esc(t.kind==='rental'?(t.barcode||t.unit)+(t.rental_order?' · '+t.rental_order:''):t.unit)}${t.serial?` · S/N ${esc(t.serial)}`:''}</div></td>`+
+    `<td data-l="From">${esc(xferHolderLabel(t.from_holder))}</td><td data-l="To">${esc(t.to_holder==='Other'?'Other':xferHolderLabel(t.to_holder))}</td><td data-l="Said source">${esc(srcLabel(t))}</td><td data-l="Note">${esc(t.note||'')}</td></tr>`).join('')+'</tbody></table></div>';
+ },
  data(box){const ds=[['Equipment',D.equipment],['Live Rentals (lines)',D.rentals],['Intellirent orders',D.orders],['Order list',D.order_list],['Order board',D.board],['Tech assignments',D.tech],['Tech replies',D.tech_replies],['Employee roster',D.roster],['Certs needed',D.certs_needed],['Quotes',D.quotes],['Data gaps',D.gaps]];
   box.innerHTML=`<div class="kpis"><div class="kpi"><b>${fmtT(D.built)||'?'}</b><span>last snapshot / refresh</span></div><div class="kpi ${D.gaps&&D.gaps.length?'warnk':''}"><b>${(D.gaps||[]).length}</b><span>data gaps</span></div></div>
    <h3>Row counts</h3><div class="tw"><table><thead><tr><th>Dataset</th><th>Rows</th></tr></thead><tbody>${ds.map(([n,a])=>`<tr><td>${n}</td><td>${(a||[]).length.toLocaleString('en-US')}</td></tr>`).join('')}</tbody></table></div>`;
@@ -972,7 +1226,7 @@ document.getElementById('gq').addEventListener('input',e=>{if(techOnly())return;
 document.getElementById('gq').addEventListener('keydown',e=>{if(techOnly())return;if(e.key==='Enter'&&e.target.value.trim()){openSearch();gsearch(e.target.value)}if(e.key==='Escape')closeSearch()});
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);const w=narrow();rz=setTimeout(()=>{if(w!==window._nw){window._nw=w;if(D)render()}},200)});
 
-(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{}),loadOnRentRates()])}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
+(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{}),refreshTransfers().catch(()=>{}),loadOnRentRates()])}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
  setInterval(()=>{if(tab==='rentals'&&document.getElementById('panel').hidden&&!document.activeElement.matches('input,select')){prep();render()}},6*3600e3)})();
 window.addEventListener('hashchange',()=>{if(!D)return;if(fromHash())return;closePanel();const t=location.hash.slice(1);if(t&&!/=/.test(t)&&t!==tab){tab=t;render()}});
 window.addEventListener('popstate',()=>{if(!D)return;if(!/^#(order|unit|rental|job)=/.test(location.hash)){const p=document.getElementById('panel');if(!p.hidden){p.hidden=true;p.innerHTML='';document.body.classList.remove('noscroll')}}else fromHash()});
