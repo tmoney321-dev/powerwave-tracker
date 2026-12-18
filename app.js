@@ -485,13 +485,14 @@ function fromHash(){const h=decodeURIComponent(location.hash.slice(1));let m;
 
 /* ---------- tabs ---------- */
 const TABS=[['myeq','My Equipment'],['rentals','Live Rentals'],['equipment','Equipment'],['tech','Tech Assignments'],['certsneeded','Certs Needed'],
- ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['spend','Rental Spend'],['expiredcals','Expired Cal Sheets'],['estimates','Estimates'],['hr','HR'],['admin','Admin'],['account','Account']];
+ ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['reports','Reports'],['spend','Rental Spend'],['expiredcals','Expired Cal Sheets'],['estimates','Estimates'],['hr','HR'],['admin','Admin'],['account','Account']];
 const techOnly=()=>!!(Auth.live&&Auth.role==='user'&&!Auth.isAdmin);
 const myTechName=()=>{const em=String(Auth.email||'').trim().toLowerCase();return (D&&D.tech_emails&&D.tech_emails[em])||null};
 let tab=(location.hash||'#myeq').slice(1);if(/=/.test(tab))tab='myeq';if(tab==='users')tab='admin';if(tab==='rentals'&&!(location.hash||'').slice(1))tab='myeq';
 function nav(){const tabs=TABS.filter(([k])=>{
   if(k==='account')return !!Auth.live;
   if(k==='hr')return Auth.hasHr();
+  if(k==='reports')return !!(Auth.live&&(Auth.isAdmin||(Auth.role==='user'&&myTechName())));
   if(techOnly())return k==='myeq'||k==='jobs';
   if(isSoftware())return k==='myeq'||k==='equipment'||k==='tech'||k==='certsneeded'||k==='jobs'||k==='search';
   if(k==='admin'||k==='spend'||k==='estimates'||k==='expiredcals')return !!Auth.isAdmin;
@@ -500,7 +501,8 @@ function nav(){const tabs=TABS.filter(([k])=>{
  if(tab==='hr'&&!Auth.hasHr())tab='myeq';
  if(tab==='estimates'&&!Auth.isAdmin)tab='myeq';
  if(tab==='expiredcals'&&!Auth.isAdmin)tab='myeq';
- if(techOnly()&&tab!=='myeq'&&tab!=='account'&&tab!=='jobs'&&tab!=='hr')tab='myeq';
+ if(tab==='reports'&&!(Auth.live&&(Auth.isAdmin||(Auth.role==='user'&&myTechName()))))tab='myeq';
+ if(techOnly()&&tab!=='myeq'&&tab!=='account'&&tab!=='jobs'&&tab!=='hr'&&tab!=='reports')tab='myeq';
  if(isSoftware()&&!(['myeq','equipment','tech','certsneeded','jobs','search','account','hr'].includes(tab)))tab='myeq';
  document.body.classList.toggle('tech-only',techOnly());
  document.getElementById('tabs').innerHTML=tabs.map(([k,l])=>`<button role="tab" class="${k===tab?'on':''}" data-t="${k}">${l}</button>`).join('');
@@ -806,6 +808,7 @@ const V={
   app.append(fold('How on-rent spend is estimated',Object.assign(document.createElement('p'),{className:'s',innerHTML:'Running totals for actual rental spend (by year, model, person, and job) live on the admin-only <b>Rental Spend</b> tab. Here, items still on rent without an invoiced amount are <b>estimates</b> from order rates (never invented). No rate on file = price unknown.'})));
  },
 
+ reports(){head('Reports');if(window.Field)Field.renderReportsTab(app)},
  myeq(){head('My Equipment');
   applyTransfers();
   const people=(D.people_equipment||[]).map(p=>({...p,units:(p.units||[]).map(e=>({...e,_d:dueInfo(e)}))}));
@@ -844,13 +847,29 @@ const V={
   }
   visible=visible.filter(p=>p.name===st.person);
   const p=visible[0];
-  if(xferCanUse()&&p.name===mine&&!p.location){
+  const isMineOwn=!!(p.name===mine&&!p.location);
+  if(window.Field&&Field.canUse()&&isMineOwn){
+    Field.maybeRenderGearPrompt(app,p.units);
+  }
+  if((xferCanUse()||(window.Field&&Field.canUse()))&&isMineOwn){
     const ab=document.createElement('div');ab.className='me-actions xf-addbar';
-    ab.innerHTML='<button type="button" class="sec" id="xf_add">+ Add equipment to my list</button>';
-    app.append(ab);ab.querySelector('#xf_add').onclick=openAddToList;
+    let btns='';
+    if(xferCanUse())btns+='<button type="button" class="sec" id="xf_add">+ Add equipment to my list</button>';
+    if(window.Field&&Field.canUse()){
+      btns+='<button type="button" class="sec" id="fl_add_own">+ Add my own item</button>';
+      btns+='<button type="button" class="sec" id="fl_verify">Verify my gear</button>';
+      if(Field.inspEnabled())btns+='<button type="button" class="sec" id="fl_insp">Daily truck inspection</button>';
+    }
+    ab.innerHTML=btns;
+    app.append(ab);
+    if(ab.querySelector('#xf_add'))ab.querySelector('#xf_add').onclick=openAddToList;
+    if(ab.querySelector('#fl_add_own'))ab.querySelector('#fl_add_own').onclick=()=>Field.openOwnItemForm();
+    if(ab.querySelector('#fl_verify'))ab.querySelector('#fl_verify').onclick=()=>Field.openGearCheck(p.units);
+    if(ab.querySelector('#fl_insp'))ab.querySelector('#fl_insp').onclick=()=>Field.openInspection();
   }
   if(!p.units.length){
     app.insertAdjacentHTML('beforeend', `<p>No confirmed equipment is assigned to <b>${esc(p.name)}</b> right now.</p>`);
+    if(window.Field)Field.renderOwnItemsSection(app,p.name,isMineOwn);
     xferAwaySection(p);
     return;
   }
@@ -879,11 +898,13 @@ const V={
         +(notMine&&!pending?'':`<button type="button" class="sec me-confirm" data-i="${i}" data-act="not_mine">I don't have this</button>`);
     }
     if(canXfer)actions+=`<button type="button" class="sec me-xfer" data-i="${i}">Transfer</button>`;
+    if(window.Field&&Field.canUse()&&canAct)actions+=`<button type="button" class="sec me-prob" data-i="${i}">Report a problem</button>`;
     if(actions)actions=`<div class="me-actions">${actions}</div>`;
     const xnote=xferNoteHTML(e);
     const rentTag=e._rental?`<span class="me-rent">Rental ${esc(e._order||'')}</span>`:'';
+    const probBadge=window.Field?Field.problemBadge(e._rental?'rental':'owned',e.Unit,e.Serial,null):'';
     const cls=`me-card${needsRecal(e)?' needs-recal':''}${s?' soon-card '+s.k:''}${atIntellirent(e)?' at-cal':''}${pending||notMine?' unconfirmed':''}`;
-    const inner=`<div class="me-top"><b>${esc(descOf(e)||e.Model||e.Unit||'')}</b> ${recalBadge(e)}${rentTag}${pending?`<span class="me-unc">Unconfirmed</span>`:''}</div>
+    const inner=`<div class="me-top"><b>${esc(descOf(e)||e.Model||e.Unit||'')}</b> ${recalBadge(e)}${rentTag}${probBadge}${pending?`<span class="me-unc">Unconfirmed</span>`:''}</div>
       ${atCal}
       <div class="me-meta">${assetOf(e)?`<span class="me-asset">${esc(assetOf(e))}</span>`:''}${serialOf(e)?`<span>S/N ${esc(serialOf(e))}</span>`:''}
         <span>Cal ${e['Cal date']?esc(fD(e['Cal date'])):'\u2014'}</span>
@@ -903,6 +924,7 @@ const V={
   list.querySelectorAll('button.me-card').forEach(btn=>btn.onclick=()=>openCert(p.units[+btn.dataset.i]));
   if(canXfer)list.querySelectorAll('div.me-card').forEach(card=>{card.onclick=ev=>{if(ev.target.closest('button'))return;openCert(p.units[+card.dataset.i])}});
   list.querySelectorAll('.me-xfer').forEach(btn=>btn.onclick=ev=>{ev.preventDefault();ev.stopPropagation();openTransferOut(p.units[+btn.dataset.i],p.name)});
+  list.querySelectorAll('.me-prob').forEach(btn=>btn.onclick=ev=>{ev.preventDefault();ev.stopPropagation();const u=p.units[+btn.dataset.i];Field.openProblemForm({kind:u._rental?'rental':'owned',unit:u.Unit||'',serial:u.Serial||'',own_item_id:null,item_label:descOf(u)||u.Model||u.Unit||''})});
   list.querySelectorAll('.me-open-cert').forEach(btn=>btn.onclick=ev=>{ev.preventDefault();ev.stopPropagation();openCert(p.units[+btn.dataset.i])});
   list.querySelectorAll('.me-confirm').forEach(btn=>btn.onclick=async ev=>{
     ev.preventDefault();ev.stopPropagation();
@@ -914,6 +936,7 @@ const V={
     }catch(err){toast(err.message||'Could not save confirmation')}
   });
   app.append(list);
+  if(window.Field)Field.renderOwnItemsSection(app,p.name,isMineOwn);
   xferAwaySection(p);
 
  },
@@ -1223,7 +1246,7 @@ document.getElementById('gq').addEventListener('input',e=>{if(techOnly())return;
 document.getElementById('gq').addEventListener('keydown',e=>{if(techOnly())return;if(e.key==='Enter'&&e.target.value.trim()){openSearch();gsearch(e.target.value)}if(e.key==='Escape')closeSearch()});
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);const w=narrow();rz=setTimeout(()=>{if(w!==window._nw){window._nw=w;if(D)render()}},200)});
 
-(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{}),refreshTransfers().catch(()=>{}),loadOnRentRates()])}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
+(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{}),refreshTransfers().catch(()=>{}),window.Field?Field.refresh().catch(()=>{}):Promise.resolve(),loadOnRentRates()])}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
  setInterval(()=>{if(tab==='rentals'&&document.getElementById('panel').hidden&&!document.activeElement.matches('input,select')){prep();render()}},6*3600e3)})();
 window.addEventListener('hashchange',()=>{if(!D)return;if(fromHash())return;closePanel();const t=location.hash.slice(1);if(t&&!/=/.test(t)&&t!==tab){tab=t;render()}});
 window.addEventListener('popstate',()=>{if(!D)return;if(!/^#(order|unit|rental|job)=/.test(location.hash)){const p=document.getElementById('panel');if(!p.hidden){p.hidden=true;p.innerHTML='';document.body.classList.remove('noscroll')}}else fromHash()});

@@ -137,5 +137,80 @@ const Auth=(()=>{
   async save(row){const {id,...r}=row;if(id){const {data,error}=await sb.from('estimates').update(r).eq('id',id).select('id').single();throwIf(error);return data.id}
    const {data,error}=await sb.from('estimates').insert({...r,author_name:name||email||''}).select('id').single();throwIf(error);return data.id},
   async del(id){const {error}=await sb.from('estimates').delete().eq('id',id);throwIf(error)}};
- return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,listTransferLatest,listTransfers,addTransfer,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,intake,est,get canIntakeAdmin(){return !!(live&&intakeAdmin())},get canIntakeHr(){return !!(live&&intakeHr())},get uid(){return uid},get name(){return name},get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
+ /* Field operations: truck inspections (feature-flagged), gear checks, equipment problem reports, user-added items, and email notifications. */
+ const field={
+  async upload(folder,file){
+   if(!sb||!uid)throw new Error('Not signed in');
+   if(!file)return null;
+   if(file.size>15728640)throw new Error('File must be 15 MB or smaller.');
+   const ext=(String(file.name||'').split('.').pop()||'bin').toLowerCase().replace(/[^a-z0-9]/g,'')||'bin';
+   const id=(crypto&&crypto.randomUUID)?crypto.randomUUID():(Date.now()+'-'+Math.random().toString(36).slice(2));
+   const path=uid+'/'+folder+'/'+id+'.'+ext;
+   const {error}=await sb.storage.from('field-uploads').upload(path,file,{contentType:file.type||'application/octet-stream',upsert:false});
+   throwIf(error);return path;
+  },
+  async fileUrl(path){
+   if(!sb||!path)throw new Error('No file');
+   const {data,error}=await sb.storage.from('field-uploads').createSignedUrl(path,600);
+   throwIf(error);return data.signedUrl;
+  },
+  async notify(kind,record_id){
+   if(!sb||!record_id)return null;
+   try{const {data}=await sb.functions.invoke('field-notify',{body:{kind,record_id}});return data}catch(e){return null}
+  },
+  async listInspections(limit){
+   if(!sb)return [];
+   const {data,error}=await sb.from('truck_inspections').select('id,created_at,inspection_date,user_id,tech_name,truck_number,mileage,items,has_problems,problem_count,photo_path,notes').order('created_at',{ascending:false}).limit(limit||500);
+   throwIf(error);return data||[];
+  },
+  async addInspection(row){
+   const {data,error}=await sb.from('truck_inspections').insert(row).select('id,has_problems').single();
+   throwIf(error);return data;
+  },
+  async listGearChecks(limit){
+   if(!sb)return [];
+   const {data,error}=await sb.from('gear_checks').select('id,created_at,check_date,user_id,tech_name,items,total_count,missing_count,has_missing').order('created_at',{ascending:false}).limit(limit||500);
+   throwIf(error);return data||[];
+  },
+  async addGearCheck(row){
+   const {data,error}=await sb.from('gear_checks').insert(row).select('id,has_missing').single();
+   throwIf(error);return data;
+  },
+  async listProblems(limit){
+   if(!sb)return [];
+   const {data,error}=await sb.from('equipment_problems').select('id,created_at,user_id,tech_name,kind,unit,serial,own_item_id,item_label,description,photo_path,status,resolved_at,resolved_by_name,resolution_note').order('created_at',{ascending:false}).limit(limit||500);
+   throwIf(error);return data||[];
+  },
+  async listOpenProblemFlags(){
+   if(!sb)return [];
+   const {data,error}=await sb.from('equipment_open_problem_flags').select('kind,unit,serial,own_item_id,open_count');
+   throwIf(error);return data||[];
+  },
+  async addProblem(row){
+   const {data,error}=await sb.from('equipment_problems').insert(row).select('id').single();
+   throwIf(error);return data;
+  },
+  async resolveProblem(id,resolution_note){
+   const {error}=await sb.from('equipment_problems').update({status:'resolved',resolution_note:resolution_note||null}).eq('id',id);
+   throwIf(error);
+  },
+  async listOwnItems(){
+   if(!sb)return [];
+   const {data,error}=await sb.from('user_own_equipment').select('id,created_at,updated_at,user_id,tech_name,name,make_model,serial,cal_due,cert_path').order('created_at',{ascending:false}).limit(500);
+   throwIf(error);return data||[];
+  },
+  async addOwnItem(row){
+   const {data,error}=await sb.from('user_own_equipment').insert(row).select('id').single();
+   throwIf(error);return data;
+  },
+  async updateOwnItem(id,row){
+   const {error}=await sb.from('user_own_equipment').update(row).eq('id',id);
+   throwIf(error);
+  },
+  async deleteOwnItem(id){
+   const {error}=await sb.from('user_own_equipment').delete().eq('id',id);
+   throwIf(error);
+  }
+ };
+ return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,listTransferLatest,listTransfers,addTransfer,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,intake,est,field,get canIntakeAdmin(){return !!(live&&intakeAdmin())},get canIntakeHr(){return !!(live&&intakeHr())},get uid(){return uid},get name(){return name},get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
 })();

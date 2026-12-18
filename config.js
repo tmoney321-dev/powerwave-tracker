@@ -4,5 +4,6 @@
 window.PW_CONFIG = {
   SUPABASE_URL: 'https://lpftmsvpmqnuoubqubkg.supabase.co',          // e.g. https://<project-ref>.supabase.co
   SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxwZnRtc3ZwbXFudW91YnF1YmtnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM4MjYwMDYsImV4cCI6MjEwOTQwMjAwNn0.a7Cu10Vbtr5qeYM3DDWw8DOL2b6ies_TOsr3nz8Nphg',     // anon public key
-  LOCAL_DEV: false           // set false for any hosted build
+  LOCAL_DEV: false,          // set false for any hosted build
+  ENABLE_TRUCK_INSPECTION: false  // flip to true (+ set ENABLE_TRUCK_INSPECTION=true in Supabase edge secrets) to enable daily truck inspections
 };
