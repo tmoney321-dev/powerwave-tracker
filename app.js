@@ -627,7 +627,7 @@ function xferAwaySection(p){
   d.innerHTML=`<h3>Moved off this list</h3>`+rows.map(({item,t})=>`<div class="xf-away-row"><b>${esc(descOf(item)||item.Unit||'')}</b> <span class="s">${esc(assetOf(item)||item.Unit||'')}${serialOf(item)?` &middot; S/N ${esc(serialOf(item))}`:''}</span><div class="s">${t.to_holder==='Intellirent'?'Back to Intellirent':'Other: '+esc(t.note||'')} &middot; ${esc(fmtT(t.transferred_at))}</div></div>`).join('');
   app.append(d);
 }
-const xferHolderLabel=h=>h==='Office'?'Shop/Office':h==='Intellirent'?'Intellirent':h==='MISSING'?'no one (missing)':(h||'');
+const xferHolderLabel=h=>h==='Office'?'Office':h==='Intellirent'?'Intellirent':h==='MISSING'?'no one (missing)':(h||'');
 function xferNoteHTML(e){
   const t=xferOf(e);if(!t)return '';
   const when=fmtT(t.transferred_at);
@@ -661,7 +661,6 @@ function openTransferOut(e,holderName){
     <label class="xf-l">Where is it going? (required)</label>
     <div class="xf-opts">
       <label><input type="radio" name="xfto" value="tech"> Another tech</label>
-      <label><input type="radio" name="xfto" value="shop_office"> Shop/Office</label>
       ${kind==='rental'?`<label><input type="radio" name="xfto" value="intellirent"> Back to Intellirent</label>`:''}
       <label><input type="radio" name="xfto" value="other"> Other (note required)</label>
     </div>
@@ -682,7 +681,6 @@ function openTransferOut(e,holderName){
     if(!sel)return msg('Choose where it is going.');
     let to='', dt=sel.value;
     if(dt==='tech'){to=p.querySelector('#xftech').value;if(!to)return msg('Choose which tech it is going to.')}
-    else if(dt==='shop_office')to='Office';
     else if(dt==='intellirent')to='Intellirent';
     else {to='Other';if(!note)return msg('Add a note saying where it is going.')}
     const btn=p.querySelector('#xfgo');btn.disabled=true;
@@ -707,7 +705,6 @@ function openAddToList(){
       <label class="xf-l">Where did you get it? (required)</label>
       <div class="xf-opts">
         <label><input type="radio" name="xfsrc" value="tech"> From another tech</label>
-        <label><input type="radio" name="xfsrc" value="shop_office"> Shop/Office</label>
         <label><input type="radio" name="xfsrc" value="intellirent"> Intellirent pickup</label>
         <label><input type="radio" name="xfsrc" value="other"> Other (note required)</label>
       </div>
@@ -1174,7 +1171,7 @@ const A={
   let rows=[];
   try{rows=await Auth.listTransfers(1000)}catch(e){box.innerHTML=`<p class="warn">Could not load transfers: ${esc(e.message||e)}</p>`;return}
   const actLabel=a=>a==='claim'?'Added to own list':a==='admin_move'?'Admin move':'Transfer out';
-  const srcLabel=t=>t.action!=='claim'?'':(t.source_type==='tech'?('From '+(t.source_detail||'another tech')):t.source_type==='shop_office'?'From Shop/Office':t.source_type==='intellirent'?'Intellirent pickup':'Other');
+  const srcLabel=t=>t.action!=='claim'?'':(t.source_type==='tech'?('From '+(t.source_detail||'another tech')):t.source_type==='intellirent'?'Intellirent pickup':'Other');
   const head='<h2>Equipment transfers</h2><p class="s">Live moves techs and admins made on the site, newest first. The tracker spreadsheet is not changed.</p>';
   if(!rows.length){box.innerHTML=head+'<p>No transfers yet.</p>';return}
   box.innerHTML=head+`<div class="tw"><table class="xf-log"><thead><tr><th>When</th><th>By</th><th>Action</th><th>Unit</th><th>From</th><th>To</th><th>Said source</th><th>Note</th></tr></thead><tbody>`+
