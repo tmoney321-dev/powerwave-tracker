@@ -626,15 +626,31 @@ function xferAwaySection(p){
   const rows=Object.values(D._xferAway).filter(x=>x.t.from_holder===p.name||(x.t.kind==='rental'&&x.t.actor_name===p.name&&x.t.from_holder==='Intellirent'));
   if(!rows.length)return;
   const d=document.createElement('div');d.className='xf-away';
-  d.innerHTML=`<h3>Moved off this list</h3>`+rows.map(({item,t})=>`<div class="xf-away-row"><b>${esc(descOf(item)||item.Unit||'')}</b> <span class="s">${esc(assetOf(item)||item.Unit||'')}${serialOf(item)?` &middot; S/N ${esc(serialOf(item))}`:''}</span><div class="s">${t.to_holder==='Intellirent'?'Back to Intellirent':'Other: '+esc(t.note||'')} &middot; ${esc(fmtT(t.transferred_at))}</div></div>`).join('');
+  d.innerHTML=`<h3>Moved off this list</h3>`+rows.map(({item,t})=>`<div class="xf-away-row"><b>${esc(descOf(item)||item.Unit||'')}</b> <span class="s">${esc(assetOf(item)||item.Unit||'')}${serialOf(item)?` &middot; S/N ${esc(serialOf(item))}`:''}</span><div class="s">${t.to_holder==='Intellirent'?'Back to Intellirent':'Other: '+esc(t.note||'')} &middot; ${esc(fmtT(t.transferred_at))}</div>${xferLocationsHTML(t)}</div>`).join('');
   app.append(d);
 }
 const xferHolderLabel=h=>h==='Office'?'Office':h==='Intellirent'?'Intellirent':h==='MISSING'?'no one (missing)':(h||'');
+const xferLocationInputs='<label class="xf-l">Coming from (required)<input type="text" id="xf_from" required maxlength="200" autocomplete="off" placeholder="Truck, job site, person or place"></label>'+
+  '<label class="xf-l">Going to (required)<input type="text" id="xf_to" required maxlength="200" autocomplete="off" placeholder="Truck, job site, person or place"></label>';
+const xferLocationsHTML=t=>(t.coming_from||t.going_to)?'<div class="me-site-note">Coming from: '+esc(t.coming_from||'')+' &middot; Going to: '+esc(t.going_to||'')+'</div>':'';
+function xferReadLocations(p,msg){
+  const f=p.querySelector('#xf_from'), t=p.querySelector('#xf_to');
+  const coming_from=f.value.trim(), going_to=t.value.trim();
+  if(!coming_from&&!going_to){msg('Transfer blocked: say where it is coming from and where it is going.');f.focus();return null}
+  if(!coming_from){msg('Transfer blocked: say where it is coming from.');f.focus();return null}
+  if(!going_to){msg('Transfer blocked: say where it is going.');t.focus();return null}
+  return {coming_from,going_to};
+}
+function xferClearLocationMsg(p,msg){
+  p.querySelectorAll('#xf_from,#xf_to').forEach(i=>i.oninput=()=>{
+    if(p.querySelector('#xf_from').value.trim()&&p.querySelector('#xf_to').value.trim())msg('');
+  });
+}
 function xferNoteHTML(e){
   const t=xferOf(e);if(!t)return '';
   const when=fmtT(t.transferred_at);
-  if(t.action==='claim')return `<div class="me-site-note">Added by ${esc(t.actor_name||t.to_holder)} ${esc(when)}${t.from_holder?` (from ${esc(xferHolderLabel(t.from_holder))})`:''}</div>`;
-  return `<div class="me-site-note">Transferred from ${esc(xferHolderLabel(t.from_holder))} by ${esc(t.actor_name||'')} ${esc(when)}${t.note?`. Note: ${esc(t.note)}`:''}</div>`;
+  if(t.action==='claim')return `<div class="me-site-note">Added by ${esc(t.actor_name||t.to_holder)} ${esc(when)}${t.from_holder?` (from ${esc(xferHolderLabel(t.from_holder))})`:''}</div>` + xferLocationsHTML(t);
+  return `<div class="me-site-note">Transferred from ${esc(xferHolderLabel(t.from_holder))} by ${esc(t.actor_name||'')} ${esc(when)}${t.note?`. Note: ${esc(t.note)}`:''}</div>` + xferLocationsHTML(t);
 }
 function xferCatalog(){
   const out=[], m=xferLatestMap(), base=xferBase();
@@ -660,7 +676,8 @@ function openTransferOut(e,holderName){
   const roster=xferRoster().filter(n=>n!==holderName);
   const p=openPanel('Transfer '+(descOf(e)||e.Unit||'unit'),`<div class="xf">
     <p class="s">${esc(assetOf(e))}${serialOf(e)?` &middot; S/N ${esc(serialOf(e))}`:''}${e._rental?` &middot; rental ${esc(e._order||'')}`:''}<br>Currently on: <b>${esc(holderName)}</b></p>
-    <label class="xf-l">Where is it going? (required)</label>
+    ${xferLocationInputs}
+    <label class="xf-l">Who is getting it? (required)</label>
     <div class="xf-opts">
       <label><input type="radio" name="xfto" value="tech"> Another tech</label>
       ${kind==='rental'?`<label><input type="radio" name="xfto" value="intellirent"> Back to Intellirent</label>`:''}
@@ -676,11 +693,13 @@ function openTransferOut(e,holderName){
     p.querySelector('#xftechl').hidden=r.value!=='tech';
     p.querySelector('#xfnotereq').textContent=r.value==='other'?'(required)':'(optional)';
   });
+  xferClearLocationMsg(p,msg);
   p.querySelector('#xfcancel').onclick=closePanel;
   p.querySelector('#xfgo').onclick=async()=>{
     const sel=p.querySelector('input[name=xfto]:checked');
+    const locations=xferReadLocations(p,msg);if(!locations)return;
     const note=p.querySelector('#xfnote').value.trim();
-    if(!sel)return msg('Choose where it is going.');
+    if(!sel)return msg('Choose who is getting it.');
     let to='', dt=sel.value;
     if(dt==='tech'){to=p.querySelector('#xftech').value;if(!to)return msg('Choose which tech it is going to.')}
     else if(dt==='intellirent')to='Intellirent';
@@ -689,7 +708,7 @@ function openTransferOut(e,holderName){
     try{
       await Auth.addTransfer({action:isAdmin&&holderName!==mine?'admin_move':'transfer_out',kind,unit:e.Unit||'',serial:e.Serial||'',
         barcode:kind==='rental'?(e.Asset||null):null,rental_order:kind==='rental'?(e._order||null):null,
-        item_label:descOf(e)||'',to_holder:to,dest_type:dt,note:note||null});
+        item_label:descOf(e)||'',to_holder:to,dest_type:dt,note:note||null,...locations});
       closePanel();await refreshTransfers();render();toast('Transferred to '+xferHolderLabel(to));
     }catch(err){btn.disabled=false;msg(xferErr(err))}
   };
@@ -711,6 +730,7 @@ function openAddToList(){
         <label><input type="radio" name="xfsrc" value="other"> Other (note required)</label>
       </div>
       <label class="xf-l" id="xfsrcdl" hidden>Which tech?<select id="xfsrcd"><option value="">Choose a tech</option>${roster.map(n=>`<option>${esc(n)}</option>`).join('')}</select></label>
+      ${xferLocationInputs}
       <label class="xf-l">Note <span class="s" id="xfnotereq">(optional)</span><textarea id="xfnote" rows="2" maxlength="500"></textarea></label>
       <div class="me-actions"><button type="button" id="xfgo">Add to my list</button><button type="button" class="sec" id="xfcancel">Cancel</button></div>
     </div>
@@ -738,6 +758,7 @@ function openAddToList(){
     p.querySelector('#xfsrcdl').hidden=r.value!=='tech';
     p.querySelector('#xfnotereq').textContent=r.value==='other'?'(required)':'(optional)';
   });
+  xferClearLocationMsg(p,msg);
   p.querySelector('#xfcancel').onclick=closePanel;
   p.querySelector('#xfgo').onclick=async()=>{
     if(!picked)return msg('Pick a unit first.');
@@ -747,11 +768,12 @@ function openAddToList(){
     let sd=null;
     if(sel.value==='tech'){sd=p.querySelector('#xfsrcd').value;if(!sd)return msg('Choose which tech it came from.')}
     if(sel.value==='other'&&!note)return msg('Add a note saying where you got it.');
+    const locations=xferReadLocations(p,msg);if(!locations)return;
     const btn=p.querySelector('#xfgo');btn.disabled=true;
     try{
       await Auth.addTransfer({action:'claim',kind:picked.kind,unit:picked.unit,serial:picked.serial,
         barcode:picked.kind==='rental'?(picked.barcode||null):null,rental_order:picked.kind==='rental'?(picked.order||null):null,
-        item_label:picked.label,to_holder:mine,dest_type:'tech',source_type:sel.value,source_detail:sd,note:note||null});
+        item_label:picked.label,to_holder:mine,dest_type:'tech',source_type:sel.value,source_detail:sd,note:note||null,...locations});
       closePanel();await refreshTransfers();if(state.myeq)state.myeq.person=mine;render();toast('Added to your list');
     }catch(err){btn.disabled=false;msg(xferErr(err))}
   };
@@ -1197,10 +1219,10 @@ const A={
   const srcLabel=t=>t.action!=='claim'?'':(t.source_type==='tech'?('From '+(t.source_detail||'another tech')):t.source_type==='intellirent'?'Intellirent pickup':'Other');
   const head='<h2>Equipment transfers</h2><p class="s">Live moves techs and admins made on the site, newest first. The tracker spreadsheet is not changed.</p>';
   if(!rows.length){box.innerHTML=head+'<p>No transfers yet.</p>';return}
-  box.innerHTML=head+`<div class="tw"><table class="xf-log"><thead><tr><th>When</th><th>By</th><th>Action</th><th>Unit</th><th>From</th><th>To</th><th>Said source</th><th>Note</th></tr></thead><tbody>`+
+  box.innerHTML=head+`<div class="tw"><table class="xf-log"><thead><tr><th>When</th><th>By</th><th>Action</th><th>Unit</th><th>From</th><th>To</th><th>Said source</th><th>Coming from</th><th>Going to</th><th>Note</th></tr></thead><tbody>`+
    rows.map(t=>`<tr><td data-l="When">${esc(fmtT(t.created_at))}</td><td data-l="By">${esc(t.actor_name||t.actor_email||'')}${t.actor_is_admin?' <small class="s">(admin)</small>':''}</td><td data-l="Action">${esc(actLabel(t.action))}</td>`+
     `<td data-l="Unit"><b>${esc(t.item_label||t.unit)}</b><div class="s">${esc(t.kind==='rental'?(t.barcode||t.unit)+(t.rental_order?' · '+t.rental_order:''):t.unit)}${t.serial?` · S/N ${esc(t.serial)}`:''}</div></td>`+
-    `<td data-l="From">${esc(xferHolderLabel(t.from_holder))}</td><td data-l="To">${esc(t.to_holder==='Other'?'Other':xferHolderLabel(t.to_holder))}</td><td data-l="Said source">${esc(srcLabel(t))}</td><td data-l="Note">${esc(t.note||'')}</td></tr>`).join('')+'</tbody></table></div>';
+    `<td data-l="From">${esc(xferHolderLabel(t.from_holder))}</td><td data-l="To">${esc(t.to_holder==='Other'?'Other':xferHolderLabel(t.to_holder))}</td><td data-l="Said source">${esc(srcLabel(t))}</td><td data-l="Coming from">${esc(t.coming_from||'')}</td><td data-l="Going to">${esc(t.going_to||'')}</td><td data-l="Note">${esc(t.note||'')}</td></tr>`).join('')+'</tbody></table></div>';
  },
  data(box){const ds=[['Equipment',D.equipment],['Live Rentals (lines)',D.rentals],['Intellirent orders',D.orders],['Order list',D.order_list],['Order board',D.board],['Tech assignments',D.tech],['Tech replies',D.tech_replies],['Employee roster',D.roster],['Certs needed',D.certs_needed],['Quotes',D.quotes],['Data gaps',D.gaps]];
   box.innerHTML=`<div class="kpis"><div class="kpi"><b>${fmtT(D.built)||'?'}</b><span>last snapshot / refresh</span></div><div class="kpi ${D.gaps&&D.gaps.length?'warnk':''}"><b>${(D.gaps||[]).length}</b><span>data gaps</span></div></div>

@@ -82,16 +82,18 @@ const Auth=(()=>{
  /* Equipment transfers (table equipment_transfers). Live holder overlay; does not edit the tracker xlsx. */
  async function listTransferLatest(){
   if(!sb)return [];
-  const {data,error}=await sb.from('equipment_transfer_latest').select('id,kind,unit,serial,barcode,rental_order,item_label,action,from_holder,to_holder,dest_type,source_type,source_detail,note,actor_name,transferred_at');
+  const {data,error}=await sb.from('equipment_transfer_latest').select('id,kind,unit,serial,barcode,rental_order,item_label,action,from_holder,to_holder,dest_type,source_type,source_detail,coming_from,going_to,note,actor_name,transferred_at');
   if(error)throw error;return data||[];
  }
  async function listTransfers(limit){
   if(!sb)return [];
-  const {data,error}=await sb.from('equipment_transfers').select('id,created_at,actor_name,actor_email,actor_is_admin,action,kind,unit,serial,barcode,rental_order,item_label,from_holder,to_holder,dest_type,source_type,source_detail,note').order('created_at',{ascending:false}).limit(limit||500);
+  const {data,error}=await sb.from('equipment_transfers').select('id,created_at,actor_name,actor_email,actor_is_admin,action,kind,unit,serial,barcode,rental_order,item_label,from_holder,to_holder,dest_type,source_type,source_detail,coming_from,going_to,note').order('created_at',{ascending:false}).limit(limit||500);
   if(error)throw error;return data||[];
  }
  async function addTransfer(row){
-  const {error}=await sb.from('equipment_transfers').insert(row);
+  const coming_from=String(row.coming_from??'').trim(), going_to=String(row.going_to??'').trim();
+  if(!coming_from||!going_to)throw new Error('Transfer blocked: say where it is coming from and where it is going.');
+  const {error}=await sb.from('equipment_transfers').insert({...row,coming_from,going_to});
   if(error)throw error;
  }
  async function addConfirmation({unit,serial,tech_name,status}){
