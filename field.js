@@ -146,7 +146,7 @@ var Field = (() => {
         : '<span class="s">No cert uploaded</span>';
       const acts = isMine
         ? '<div class="me-actions">' +
-          '<button type="button" class="sec fl-own-prob" data-i="' + i + '">Report a problem</button>' +
+          '<button type="button" class="fl-report-btn fl-own-prob" data-i="' + i + '">Report a problem</button>' +
           '<button type="button" class="sec fl-own-edit" data-i="' + i + '">Edit</button>' +
           '<button type="button" class="sec fl-own-del" data-i="' + i + '">Remove</button>' +
           '</div>'
@@ -160,6 +160,7 @@ var Field = (() => {
         '</div>' +
         '<div class="me-cert">' + certBtn + '</div>' +
         acts +
+        (!isMine && canUse() ? '<div class="me-actions"><button type="button" class="fl-report-btn fl-own-prob" data-i="' + i + '">Report a problem</button></div>' : '') +
         '</div>';
     }).join('');
     list.querySelectorAll('.fl-own-cert').forEach(b => {
@@ -173,7 +174,8 @@ var Field = (() => {
           unit: 'No PWS #',
           serial: it.serial || '',
           own_item_id: it.id,
-          item_label: it.name + (it.make_model ? ' (' + it.make_model + ')' : '')
+          item_label: it.name + (it.make_model ? ' (' + it.make_model + ')' : ''),
+          model: it.make_model || it.name
         });
       };
     });
@@ -282,6 +284,7 @@ var Field = (() => {
         serial: u.Serial || '',
         own_item_id: null,
         item_label: descOf(u) || u.Model || u.Unit || '',
+        model: String(u.Model || descOf(u) || ''),
         sub: [assetOf(u) || u.Unit, serialOf(u) ? 'S/N ' + serialOf(u) : '', u._rental ? 'Rental ' + (u._order || '') : ''].filter(Boolean).join(' · ')
       })),
       ...own.map(it => ({
@@ -290,6 +293,7 @@ var Field = (() => {
         serial: it.serial || '',
         own_item_id: it.id,
         item_label: it.name + (it.make_model ? ' (' + it.make_model + ')' : ''),
+        model: it.make_model || it.name,
         sub: ['No PWS #', it.serial ? 'S/N ' + it.serial : ''].filter(Boolean).join(' · ')
       }))
     ];
@@ -320,7 +324,7 @@ var Field = (() => {
           '</select></label>' +
           '<label class="xf-l">Note <span class="s fl-gc-nreq">(optional)</span><input type="text" class="fl-gc-note" maxlength="300" placeholder="Details"></label>' +
         '</div>' +
-        '<div class="fl-gc-pbar"><button type="button" class="sec sm fl-gc-pbtn">Report a problem</button></div>' +
+        '<div class="fl-gc-pbar"><button type="button" class="fl-report-btn fl-gc-pbtn">Report a problem</button></div>' +
         '<div class="fl-gc-pform" hidden>' +
           '<label class="xf-l">What is wrong? (required)<input type="text" class="fl-gc-pdesc" maxlength="500" placeholder="e.g. broken lead"></label>' +
           '<label class="xf-l">Photo <span class="s">(optional)</span><input type="file" class="fl-gc-pphoto" accept="image/*"></label>' +
@@ -382,6 +386,7 @@ var Field = (() => {
             own_item_id: it.own_item_id || null,
             item_label: it.item_label,
             description: desc,
+            model: it.model || '',
             photo_path
           });
           if (saved && saved.id) Auth.field.notify('equipment_problem', saved.id);
@@ -478,6 +483,7 @@ var Field = (() => {
           serial: info.serial || '',
           own_item_id: info.own_item_id || null,
           item_label: info.item_label,
+          model: String(info.model || ''),
           description: desc,
           photo_path
         });
@@ -572,6 +578,8 @@ var Field = (() => {
     }
 
     const isAdmin = !!Auth.isAdmin;
+    const managesProblems = canManageProblems();
+    if (!managesProblems) problems = problems.filter(r => r.user_id === Auth.uid);
     const peopleSet = new Set();
     checks.forEach(r => r.tech_name && peopleSet.add(r.tech_name));
     problems.forEach(r => r.tech_name && peopleSet.add(r.tech_name));
@@ -639,16 +647,16 @@ var Field = (() => {
       const renderEntry = e => {
         if (e.type === 'problem') {
           const r = e.row;
-          const isOpen = r.status === 'open';
+          const isOpen = (r.status || 'open') === 'open';
           const photoBtn = r.photo_path ? '<button type="button" class="sec sm fl-view-file" data-path="' + esc(r.photo_path) + '">View photo</button>' : '';
-          const resInfo = !isOpen
+          const resInfo = r.status === 'resolved'
             ? '<div class="s">Resolved by ' + esc(r.resolved_by_name || 'Admin') + ' ' + esc(fmtT(r.resolved_at)) + (r.resolution_note ? '. Note: ' + esc(r.resolution_note) : '') + '</div>'
             : '';
-          const adminResolve = (isAdmin && isOpen)
+          const adminResolve = (managesProblems && r.status !== 'resolved')
             ? '<div class="fl-res-bar"><input type="text" class="fl-res-note" maxlength="500" placeholder="Resolution note (optional)"><button type="button" class="sm fl-res-go" data-id="' + esc(r.id) + '">Mark resolved</button></div>'
             : '';
           return '<div class="fl-rcard ' + (isOpen ? 'is-prob' : '') + '">' +
-            '<div class="fl-rcard-top"><span class="pill ' + (isOpen ? 'red' : 'green') + '">' + (isOpen ? 'Problem: Open' : 'Problem: Resolved') + '</span> <b>' + esc(r.item_label) + '</b> <span class="s">' + esc(fmtT(r.created_at)) + '</span></div>' +
+            '<div class="fl-rcard-top"><span class="pill ' + ((r.status || 'open') === 'open' ? 'red' : r.status === 'sent' ? 'amber' : 'green') + '">' + ('Problem: ' + problemStatusLabel(r.status)) + '</span> <b>' + esc(r.item_label) + '</b> <span class="s">' + esc(fmtT(r.created_at)) + '</span></div>' +
             '<div class="s">' + esc(r.unit) + (r.serial ? ' · S/N ' + esc(r.serial) : '') + '</div>' +
             '<p class="fl-rdesc">' + esc(r.description) + '</p>' +
             (photoBtn ? '<div class="me-actions">' + photoBtn + '</div>' : '') +
@@ -748,6 +756,203 @@ var Field = (() => {
     draw();
   }
 
+  /* ---------- Prominent problem reporting and Tristen-only log ---------- */
+  const canManageProblems = () => !!(typeof Auth !== 'undefined' && Auth.live && Auth.isAdmin &&
+    String(Auth.email || '').trim().toLowerCase() === 'tjacobs@powerwaveserv.com');
+
+  const problemStatusLabel = s => ({open:'Open',sent:'Sent',resolved:'Resolved'})[s || 'open'] || 'Open';
+  const problemStatusPill = s => '<span class="pill ' + (s === 'resolved' ? 'green' : s === 'sent' ? 'amber' : 'red') + '">' + esc(problemStatusLabel(s)) + '</span>';
+  const norm = v => String(v ?? '').trim();
+
+  function problemHolder(r) {
+    if (r.kind === 'own_item') {
+      const o = OWN_ITEMS.find(x => x.id === r.own_item_id);
+      return o ? o.tech_name : 'Added item no longer listed';
+    }
+    const matches = (kind, unit, serial) => kind === r.kind && norm(unit) === norm(r.unit) && norm(serial) === norm(r.serial);
+    const holders = [];
+    for (const p of (D.people_equipment || [])) {
+      for (const u of (p.units || [])) {
+        if (matches(u._rental ? 'rental' : 'owned', u.Unit, u.Serial) && !holders.includes(p.name)) holders.push(p.name);
+      }
+    }
+    const t = xferLatestMap()[xferKey(r.kind, r.unit, r.serial)];
+    const rental = r.kind === 'rental'
+      ? (D.rentals || []).find(x => { const k = rentalUnitKey(x); return isOn(x) && matches('rental', k.unit, k.serial); })
+      : null;
+    if (t && (r.kind !== 'rental' || rental)) {
+      if (t.to_holder === 'MISSING') return 'Missing';
+      if (t.to_holder === 'Intellirent') return 'Back to Intellirent';
+      return t.to_holder === 'Other' ? 'Other' + (t.note ? ': ' + t.note : '') : (t.to_holder || 'Unknown');
+    }
+    if (holders.length) return holders.join(', ');
+    if (r.kind === 'rental') {
+      if (rental) return rental['Where (ship to / job)'] || rental.Job || 'On rent from Intellirent';
+      return 'Rental not currently on rent';
+    }
+    const eq = (D.equipment || []).find(x => matches('owned', x.Unit, x.Serial));
+    if (!eq) return 'Not in current equipment list';
+    if (eq.Status === 'MISSING' || eq.Holder === 'MISSING') return 'Missing';
+    return eq['Tech name'] || (eq.Holder && eq.Holder !== '(none)' ? eq.Holder : 'No holder recorded');
+  }
+
+  function ownProblemInfo(it) {
+    return {
+      kind:'own_item', unit:'No PWS #', serial:it.serial || '', own_item_id:it.id,
+      item_label:it.name + (it.make_model ? ' (' + it.make_model + ')' : ''),
+      model:it.make_model || it.name
+    };
+  }
+
+  function openProblemPicker() {
+    if (!canUse()) return;
+    applyTransfers();
+    const all = [], seen = new Set();
+    const add = (info, group) => {
+      if (!info || !norm(info.unit)) return;
+      const key = [info.kind,norm(info.unit),norm(info.serial),info.own_item_id || ''].join('|');
+      if (seen.has(key)) return;
+      seen.add(key);
+      all.push({...info,group});
+    };
+    const mine = myTechName();
+    const people = D.people_equipment || [];
+    const myPerson = people.find(p => p.name === mine && !p.location);
+    (myPerson ? myPerson.units || [] : []).forEach(u => add(unitProblemInfo(u),'Your equipment'));
+    ownItemsFor(mine).forEach(it => add(ownProblemInfo(it),'Your added items'));
+    people.filter(p => p.location && p.name === 'Job Trailer').forEach(p => (p.units || []).forEach(u => add(unitProblemInfo(u),'Job Trailer')));
+    (D.equipment || []).forEach(u => add(unitProblemInfo(u),'Other equipment'));
+    (D.rentals || []).filter(isOn).forEach(r => add(rentalProblemInfo(r),'Current rentals'));
+
+    const p = openPanel('Report a problem',
+      '<div class="xf"><label class="xf-l">Which equipment has a problem?' +
+      '<input type="search" id="fl_pick_q" placeholder="Search unit, serial, or model" autocomplete="off"></label>' +
+      '<div class="xf-results fl-pick-results" id="fl_pick_results"></div>' +
+      '<div class="me-actions"><button type="button" class="sec" id="fl_pick_cancel">Cancel</button></div></div>');
+    const results = p.querySelector('#fl_pick_results');
+    const draw = () => {
+      const terms = p.querySelector('#fl_pick_q').value.toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = all.map((x,i) => ({x,i})).filter(({x}) => {
+        const text = [x.unit,x.serial,x.model,x.item_label,x.group].join(' ').toLowerCase();
+        return terms.every(t => text.includes(t));
+      });
+      // With no search, start with the user's equipment and the Job Trailer.
+      const local = hits.filter(({x}) => ['Your equipment','Your added items','Job Trailer'].includes(x.group));
+      const shown = terms.length ? hits.slice(0,60) : (local.length ? local : hits.slice(0,30));
+      results.innerHTML = shown.map(({x,i}) =>
+        '<button type="button" class="xf-hit" data-i="' + i + '"><b>' + esc(x.item_label) + '</b>' +
+        '<div class="s">' + esc([x.unit,x.serial ? 'S/N ' + x.serial : '',x.group].filter(Boolean).join(' · ')) + '</div></button>'
+      ).join('') || '<p class="s">No matching equipment.</p>';
+      if (!terms.length) results.insertAdjacentHTML('afterbegin','<p class="s">Choose equipment below, or search to find another unit.</p>');
+      if (terms.length && hits.length > 60) results.insertAdjacentHTML('beforeend','<p class="s">More matches exist. Type more to narrow the search.</p>');
+      results.querySelectorAll('.xf-hit').forEach(b => b.onclick = () => openProblemForm(all[+b.dataset.i]));
+    };
+    p.querySelector('#fl_pick_q').oninput = draw;
+    p.querySelector('#fl_pick_cancel').onclick = closePanel;
+    draw();
+  }
+
+  function renderMainProblemBar(container) {
+    if (!canUse() && !canManageProblems()) return;
+    const bar = document.createElement('div');
+    bar.className = 'fl-main-prob';
+    const n = OPEN_FLAGS.reduce((sum,f) => sum + (f.open_count || 0),0);
+    bar.innerHTML =
+      (canUse() ? '<button type="button" class="fl-report-btn" id="fl_main_problem">Report a problem</button><span class="s">Broken, damaged, or not working?</span>' : '') +
+      (canManageProblems() && tab !== 'problems' ? '<button type="button" class="sec fl-main-log" id="fl_main_log">View problems' + (n ? ' (' + n + ' unresolved)' : '') + '</button>' : '');
+    const b = bar.querySelector('#fl_main_problem');
+    if (b) b.onclick = openProblemPicker;
+    const log = bar.querySelector('#fl_main_log');
+    if (log) log.onclick = () => { tab='problems'; location.hash='problems'; render(); };
+    const h = container.querySelector('.hd');
+    if (h) h.after(bar); else container.prepend(bar);
+  }
+
+  let problemFilter = 'all';
+  async function renderProblemsTab(container) {
+    if (!canManageProblems()) return;
+    const box = document.createElement('section');
+    box.className = 'fl-problem-log';
+    box.innerHTML = '<p class="s">Loading problems...</p>';
+    container.append(box);
+    let rows = [];
+    try {
+      const results = await Promise.all([
+        Auth.field.listProblems(),
+        Auth.listTransferLatest(),
+        Auth.field.listOwnItems()
+      ]);
+      rows = results[0] || [];
+      XFER_LATEST = results[1] || [];
+      OWN_ITEMS = results[2] || [];
+      applyTransfers();
+    } catch (e) {
+      box.innerHTML = '<p class="warn">Could not load problems: ' + esc((e && e.message) || e) + '. Refresh the page to try again.</p>';
+      return;
+    }
+    if (!box.isConnected || !canManageProblems()) { box.remove(); return; }
+    rows.sort((a,b) => (Date.parse(b.created_at)-Date.parse(a.created_at)) || String(b.id).localeCompare(String(a.id)));
+
+    const draw = () => {
+      if (!canManageProblems()) { box.remove(); return; }
+      const shown = rows.filter(r => problemFilter === 'all' || (r.status || 'open') === problemFilter);
+      const filters = ['all','open','sent','resolved'];
+      box.innerHTML = '<div class="bar"><label class="fl"><span>Status</span><select id="fl_log_filter" data-plain>' +
+        filters.map(f => '<option value="' + f + '"' + (problemFilter === f ? ' selected' : '') + '>' +
+          (f === 'all' ? 'All' : problemStatusLabel(f)) + ' (' +
+          (f === 'all' ? rows.length : rows.filter(r => (r.status || 'open') === f).length) + ')</option>').join('') +
+        '</select></label><button type="button" class="sec" id="fl_log_refresh">Refresh</button><span class="s">Newest first</span></div>' +
+        (shown.length ? shown.map(r => {
+          const status = r.status || 'open';
+          return '<article class="fl-rcard fl-log-card ' + (status === 'open' ? 'is-prob' : status === 'sent' ? 'is-warn' : '') + '" data-id="' + esc(r.id) + '">' +
+            '<div class="fl-rcard-top">' + problemStatusPill(status) + '<b>Equipment of: ' + esc(problemHolder(r)) + '</b><span class="s fl-log-time">' + esc(fmtT(r.created_at)) + '</span></div>' +
+            '<div class="fl-log-equipment"><b>' + esc(r.unit) + '</b> · ' + esc(r.model || r.item_label || 'Model not recorded') + ' · ' +
+              (r.serial ? 'S/N ' + esc(r.serial) : 'No serial recorded') + '</div>' +
+            '<div class="s fl-log-reporter">Reported by: <b>' + esc(r.tech_name || 'Unknown') + '</b>' + (r.reporter_email ? ' (' + esc(r.reporter_email) + ')' : '') + '</div>' +
+            '<p class="fl-rdesc">' + esc(r.description) + '</p>' +
+            (r.photo_path ? '<div class="me-actions"><button type="button" class="sec sm fl-log-photo">View photo</button></div>' : '') +
+            '<div class="fl-res-bar"><label class="fl"><span>Status</span><select class="fl-log-status" data-plain aria-label="Problem status">' +
+              ['open','sent','resolved'].map(s => '<option value="' + s + '"' + (s === status ? ' selected' : '') + '>' + problemStatusLabel(s) + '</option>').join('') +
+              '</select></label>' +
+              '<input type="text" class="fl-log-note" maxlength="1000" aria-label="Resolution note (optional)" placeholder="Resolution note (optional)" value="' + esc(r.resolution_note || '') + '">' +
+              '<button type="button" class="fl-log-save">Save</button></div>' +
+            (r.status_changed_at ? '<p class="s">Status updated by ' + esc(r.status_changed_by_name || 'Tristen') + ' ' + esc(fmtT(r.status_changed_at)) + '</p>' : '') +
+            '<p class="warn fl-log-error" hidden></p></article>';
+        }).join('') : '<p class="s">' + (rows.length ? 'No problems match this filter.' : 'No problems have been reported.') + '</p>');
+
+      box.querySelector('#fl_log_filter').onchange = ev => { problemFilter=ev.target.value; draw(); };
+      box.querySelector('#fl_log_refresh').onclick = async () => {
+        await refresh();
+        if (tab === 'problems') render();
+      };
+      box.querySelectorAll('.fl-log-card').forEach(card => {
+        const r = rows.find(x => x.id === card.dataset.id);
+        const photo = card.querySelector('.fl-log-photo');
+        if (photo) photo.onclick = () => openPrivateFile(r.photo_path);
+        card.querySelector('.fl-log-save').onclick = async ev => {
+          if (!canManageProblems()) return;
+          const b = ev.currentTarget;
+          const status = card.querySelector('.fl-log-status').value;
+          const note = card.querySelector('.fl-log-note').value.trim();
+          const err = card.querySelector('.fl-log-error');
+          b.disabled = true;
+          err.hidden = true;
+          try {
+            Object.assign(r,await Auth.field.setProblemStatus(r.id,status,note));
+            await refresh();
+            draw();
+            toast('Problem marked ' + problemStatusLabel(status).toLowerCase());
+          } catch (e) {
+            b.disabled=false;
+            err.hidden=false;
+            err.textContent=(e && e.message) || 'Could not save status';
+          }
+        };
+      });
+    };
+    draw();
+  }
+
   return {
     inspEnabled,
     canUse,
@@ -761,6 +966,9 @@ var Field = (() => {
     openGearCheck,
     openProblemForm,
     openOwnItemForm,
-    renderReportsTab
+    renderReportsTab,
+    canManageProblems,
+    renderMainProblemBar,
+    renderProblemsTab
   };
 })();

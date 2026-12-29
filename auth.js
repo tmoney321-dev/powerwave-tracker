@@ -180,8 +180,23 @@ const Auth=(()=>{
   },
   async listProblems(limit){
    if(!sb)return [];
-   const {data,error}=await sb.from('equipment_problems').select('id,created_at,user_id,tech_name,kind,unit,serial,own_item_id,item_label,description,photo_path,status,resolved_at,resolved_by_name,resolution_note').order('created_at',{ascending:false}).limit(limit||500);
-   throwIf(error);return data||[];
+   const all=[],size=500;
+   for(let offset=0;;offset+=size){
+    const {data,error}=await sb.from('equipment_problems').select('*').order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+size-1);
+    throwIf(error);
+    all.push(...(data||[]));
+    if(!data||data.length<size)break;
+    if(limit&&all.length>=limit)return all.slice(0,limit);
+   }
+   return all;
+  },
+  async setProblemStatus(id,status,resolution_note){
+   if(!sb||role!=='admin'||String(email||'').trim().toLowerCase()!=='tjacobs@powerwaveserv.com')throw new Error('Not allowed');
+   if(!['open','sent','resolved'].includes(status))throw new Error('Invalid status');
+   const {data,error}=await sb.from('equipment_problems').update({status,resolution_note:resolution_note||null}).eq('id',id).select('*').single();
+   throwIf(error);
+   if(!data)throw new Error('Could not save status');
+   return data;
   },
   async listOpenProblemFlags(){
    if(!sb)return [];

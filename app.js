@@ -119,14 +119,15 @@ function listView(key,rows,cfg){
    return (typeof A==='number'&&typeof B==='number'?A-B:Combo.numCmp(String(A),String(B)))*st.dir})}
   if(cfg.pre)r=cfg.pre(r);return r}
  const cell=(x,c)=>{const v=c.html?c.html(x):esc(fD(fv(x,c))??'');return blank(v)?'':v};
- function draw(){const r=cur(),show=r.slice(0,st.n);cnt.textContent=`${r.length} of ${rows.length}`;
+ function draw(){const r=cur(),show=r.slice(0,st.n);const prob=(cfg.problem&&window.Field&&Field.canUse())?cfg.problem:null;const probBtn=x=>prob&&prob(x)?'<button type="button" class="fl-report-btn fl-list-prob-btn">Report a problem</button>':'';cnt.textContent=`${r.length} of ${rows.length}`;
   if(narrow())tw.innerHTML=`<div class="cards">${show.map((x,i)=>{const [a,...rest]=cfg.cols;const meta=rest.map(c=>{const v=cell(x,c);return v?`<span><em>${esc(c.label||c.k)}</em> ${v}</span>`:''}).join('');
-   return `<div class="crd ${cfg.rowClass?cfg.rowClass(x):''}" data-i="${i}" tabindex="0"><div class="ct">${cell(x,a)}</div><div class="cm">${meta}</div></div>`}).join('')||'<p class="s">No matches</p>'}</div>`;
-  else tw.innerHTML=`<table><thead><tr>${cfg.cols.map(c=>`<th data-k="${esc(c.label||c.k)}" class="${st.sort===(c.label||c.k)?(st.dir>0?'asc':'desc'):''}">${esc(c.label||c.k)}</th>`).join('')}</tr></thead>
-   <tbody>${show.map((x,i)=>`<tr data-i="${i}" class="${cfg.rowClass?cfg.rowClass(x):''}" tabindex="0">${cfg.cols.map(c=>`<td>${cell(x,c)}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${cfg.cols.length}" class="s">No matches</td></tr>`}</tbody></table>`;
+   return `<div class="crd ${cfg.rowClass?cfg.rowClass(x):''}" data-i="${i}" tabindex="0"><div class="ct">${cell(x,a)}</div><div class="cm">${meta}</div>${probBtn(x)?'<div class="fl-list-prob">'+probBtn(x)+'</div>':''}</div>`}).join('')||'<p class="s">No matches</p>'}</div>`;
+  else tw.innerHTML=`<table><thead><tr>${cfg.cols.map(c=>`<th data-k="${esc(c.label||c.k)}" class="${st.sort===(c.label||c.k)?(st.dir>0?'asc':'desc'):''}">${esc(c.label||c.k)}</th>`).join('')}${prob?'<th>Problems</th>':''}</tr></thead>
+   <tbody>${show.map((x,i)=>`<tr data-i="${i}" class="${cfg.rowClass?cfg.rowClass(x):''}" tabindex="0">${cfg.cols.map(c=>`<td>${cell(x,c)}</td>`).join('')}${prob?'<td>'+probBtn(x)+'</td>':''}</tr>`).join('')||`<tr><td colspan="${cfg.cols.length+(prob?1:0)}" class="s">No matches</td></tr>`}</tbody></table>`;
   if(r.length>st.n)tw.insertAdjacentHTML('beforeend',`<div class="more"><button class="sec sm" data-more>Show more (${r.length-st.n} left)</button></div>`);
+  if(prob)tw.querySelectorAll('.fl-list-prob-btn').forEach(b=>b.onclick=ev=>{ev.preventDefault();ev.stopPropagation();const info=prob(show[+b.closest('[data-i]').dataset.i]);if(info)Field.openProblemForm(info)});
   tw.querySelectorAll('th').forEach(th=>th.onclick=()=>{const k=th.dataset.k;if(st.sort===k)st.dir*=-1;else{st.sort=k;st.dir=1}draw()});
-  tw.querySelectorAll('[data-i]').forEach(el=>{const open=e=>{if(e.target.closest('a.ord'))return;cfg.open&&cfg.open(show[+el.dataset.i])};el.onclick=open;el.onkeydown=e=>{if(e.key==='Enter')open(e)}});
+  tw.querySelectorAll('[data-i]').forEach(el=>{const open=e=>{if(e.target.closest('a.ord')||e.target.closest('.fl-list-prob-btn'))return;cfg.open&&cfg.open(show[+el.dataset.i])};el.onclick=open;el.onkeydown=e=>{if(e.key==='Enter')open(e)}});
   const m=tw.querySelector('[data-more]');if(m)m.onclick=()=>{st.n+=200;draw()}}
  wrap.querySelector('.q').oninput=e=>{st.q=e.target.value;st.n=100;draw()};
  wrap.querySelectorAll('select[data-f]').forEach(s=>s.onchange=()=>{st.f[s.dataset.f]=s.value;st.n=100;draw()});
@@ -297,7 +298,8 @@ async function renderOrderPdf(el){
   el.innerHTML=`<p class="s">${/not found|404|Object not found/i.test(msg)?'No PDF on file for this order.':('Could not load PDF: '+esc(msg))}</p>`;
  }
 }
-function openRental(r){if(isSoftware()){toast('Rental details are not available for Software Access.');return}const c=r._c;openPanel(r.Item,`<p>${stPill(r)} ${oLink(r.Order)}</p>
+function openRental(r){openRentalDetails(r);if(!isSoftware())addPanelProblemButton(rentalProblemInfo(r))}
+function openRentalDetails(r){if(isSoftware()){toast('Rental details are not available for Software Access.');return}const c=r._c;openPanel(r.Item,`<p>${stPill(r)} ${oLink(r.Order)}</p>
  <div class="tots"><div><b>${c.spent!=null?usd2(c.spent):'?'}</b><span>${c.spent==null?'price unknown':c.est?'estimate':'actual invoiced'}</span></div><div><b>${c.days??''}</b><span>days</span></div></div>
  ${kv({...r,'Days out':c.days},['Item','Status','Order','Who (ordered by)','Where (ship to / job)'])}${(Auth.isAdmin&&c.spent==null&&r['List daily']==null&&onRentRate(r.Order,r.Barcode))?`<p class="s">${esc(listRateText(onRentRate(r.Order,r.Barcode)))}</p>`:''}<p class="s">${esc(c.basis||'')}</p>`,'rental='+r._i)}
 const descOf=e=>(e&&(e.Description||e.Model||e.Item||e['Make / Model']||'')).trim();
@@ -305,11 +307,38 @@ const assetOf=e=>{for(const v of [e&&e.Asset,e&&e.Unit,e&&e['Unit ID'],e&&e.Barc
 const serialOf=e=>{const s=String((e&&e.Serial)||'').trim();return(!s||/^n\/?a$/i.test(s))?'':s};
 const idLine=e=>{const a=assetOf(e),s=serialOf(e);return [a,s?('S/N '+s):''].filter(Boolean).join(' · ')};
 
-function openUnit(e){const d=dueInfo(e);openPanel(descOf(e)||(e.Unit+' · '+e.Model),`<p>${pill(statusLabel(e),statusTone(e))} ${recalBadge(e)} <span class="due ${d.k}">${esc(d.t)}</span> ${leftHTML(d)} ${tagDot(e)} ${who(e.Holder)}</p>
+function openUnit(e){openUnitDetails(e);addPanelProblemButton(unitProblemInfo(e))}
+function openUnitDetails(e){const d=dueInfo(e);openPanel(descOf(e)||(e.Unit+' · '+e.Model),`<p>${pill(statusLabel(e),statusTone(e))} ${recalBadge(e)} <span class="due ${d.k}">${esc(d.t)}</span> ${leftHTML(d)} ${tagDot(e)} ${who(e.Holder)}</p>
  <p class="me-ids">${esc(idLine(e)||'')}</p>
  ${e['Cert note']?`<p class="me-cert-note">${esc(e['Cert note'])}</p>`:''}
  ${kv(e,['Certs','Notes'])}${e.Notes?`<h3>Notes</h3><p class="note">${linkOrders(e.Notes)}</p>`:''}${(e.Certs||[]).length?`<h3>Cert file(s)</h3>${e.Certs.map(p=>`<span class="path">${esc(p)}</span>`).join('')}`:'<p class="s">No cert file found.</p>'}`,'unit='+encodeURIComponent(e.Unit+'|'+e.Serial))}
-const openRow=(title,r)=>openPanel(title,kv(r));
+function unitProblemInfo(e){
+ if(!e)return null;
+ const unit=String(e.Unit||'').trim();
+ if(!unit)return null;
+ return {kind:e._rental?'rental':'owned',unit,serial:String(e.Serial||''),own_item_id:null,item_label:descOf(e)||e.Model||unit,model:String(e.Model||descOf(e)||'')};
+}
+function rentalProblemInfo(r){return r?unitProblemInfo(rentalAsUnit(r)):null}
+function mappedProblemInfo(r){
+ if(!r)return null;
+ if(r._eq)return unitProblemInfo(r._eq);
+ const unit=String(r.Unit||r['Unit ID']||r.Asset||'').trim();
+ const serial=String(r.Serial||'').trim();
+ const match=(D.equipment||[]).find(x=>unit&&String(x.Unit||'')===unit&&(!serial||String(x.Serial||'')===serial))
+   ||(serial?(D.equipment||[]).find(x=>String(x.Serial||'')===serial):null);
+ if(match)return unitProblemInfo(match);
+ if(!unit)return null;
+ return {kind:'owned',unit,serial,own_item_id:null,item_label:descOf(r)||unit,model:String(r.Model||r['Make / Model']||descOf(r)||'')};
+}
+function addPanelProblemButton(info){
+ if(!info||!window.Field||!Field.canUse())return;
+ const p=document.querySelector('#panel .pb');if(!p)return;
+ const d=document.createElement('div');d.className='fl-list-prob';
+ d.innerHTML='<button type="button" class="fl-report-btn">Report a problem</button>';
+ d.querySelector('button').onclick=()=>Field.openProblemForm(info);
+ p.prepend(d);
+}
+const openRow=(title,r,info)=>{openPanel(title,kv(r));if(info)addPanelProblemButton(info)};
 /* Estimates for this job: admins only (hidden here, and RLS on public.estimates allows only role admin). */
 async function jobEst(name){const el=document.getElementById('jobest');if(!el||!Auth.isAdmin||!Auth.live||!Auth.est||name==='Unassigned')return;
  let L=[];try{L=await Auth.est.forJob(name)}catch(e){el.innerHTML='';return}
@@ -484,12 +513,13 @@ function fromHash(){const h=decodeURIComponent(location.hash.slice(1));let m;
  return false}
 
 /* ---------- tabs ---------- */
-const TABS=[['myeq','My Equipment'],['rentals','Live Rentals'],['equipment','Equipment'],['tech','Tech Assignments'],['certsneeded','Certs Needed'],
+const TABS=[['myeq','My Equipment'],['problems','Problems'],['rentals','Live Rentals'],['equipment','Equipment'],['tech','Tech Assignments'],['certsneeded','Certs Needed'],
  ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['reports','Reports'],['spend','Rental Spend'],['expiredcals','Expired Cal Sheets'],['estimates','Estimates'],['hr','HR'],['admin','Admin'],['account','Account']];
 const techOnly=()=>!!(Auth.live&&Auth.role==='user'&&!Auth.isAdmin);
 const myTechName=()=>{const em=String(Auth.email||'').trim().toLowerCase();return (D&&D.tech_emails&&D.tech_emails[em])||null};
 let tab=(location.hash||'#myeq').slice(1);if(/=/.test(tab))tab='myeq';if(tab==='users')tab='admin';if(tab==='rentals'&&!(location.hash||'').slice(1))tab='myeq';
 function nav(){const tabs=TABS.filter(([k])=>{
+  if(k==='problems')return !!(window.Field&&Field.canManageProblems());
   if(k==='account')return !!Auth.live;
   if(k==='hr')return Auth.hasHr();
   if(k==='reports')return !!(Auth.live&&(Auth.isAdmin||(Auth.role==='user'&&myTechName())));
@@ -497,6 +527,7 @@ function nav(){const tabs=TABS.filter(([k])=>{
   if(isSoftware())return k==='myeq'||k==='equipment'||k==='tech'||k==='certsneeded'||k==='jobs'||k==='search';
   if(k==='admin'||k==='spend'||k==='estimates'||k==='expiredcals')return !!Auth.isAdmin;
   return true});
+ if(tab==='problems'&&!(window.Field&&Field.canManageProblems()))tab='myeq';
  if(tab==='duesoon')tab='myeq';
  if(tab==='hr'&&!Auth.hasHr())tab='myeq';
  if(tab==='estimates'&&!Auth.isAdmin)tab='myeq';
@@ -507,7 +538,7 @@ function nav(){const tabs=TABS.filter(([k])=>{
  document.body.classList.toggle('tech-only',techOnly());
  document.getElementById('tabs').innerHTML=tabs.map(([k,l])=>`<button role="tab" class="${k===tab?'on':''}" data-t="${k}">${l}</button>`).join('');
  document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;location.hash=tab;render()})}
-function render(){nav();app.innerHTML='';(V[tab]||V.rentals)();Combo.scan();window.scrollTo(0,0)}
+function render(){nav();app.innerHTML='';(V[tab]||V.rentals)();if(window.Field)Field.renderMainProblemBar(app);Combo.scan();window.scrollTo(0,0)}
 const fmtT=t=>t?new Date(t).toLocaleString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+' CT':'';
 const head=h=>{const d=document.createElement('div');d.className='hd';d.innerHTML=`<h1>${h}</h1><span class="s">Data as of ${fmtT(D.built)}</span>`;app.append(d)};
 const noCal=e=>!!(e&&(e._no_cal||e['Cal required']===false||/no cal required/i.test(e['Cal status']||'')));
@@ -818,7 +849,7 @@ const V={
   const accr=on.reduce((a,r)=>a+(r._c.spent||0),0),unk=on.filter(r=>r._c.spent==null).length;
   kpis([[all[0],'spent all-time · '+all[1]],[y[0],'spent in '+yr+' · '+y[1]],[m[0],'this month · '+m[1]],[on.length,`on rent now · ${usd(accr)} accrued (est.)${unk?` · ${unk} price unknown`:''}`,unk]]);
   const st=state.rentals||(state.rentals={q:'',f:{},sort:null,dir:-1,n:100,more:false});
-  app.append(listView('rentals',R,{what:'item, order, person, serial',open:openRental,rowClass:r=>isOn(r)?'r-on':'',
+  app.append(listView('rentals',R,{problem:rentalProblemInfo,what:'item, order, person, serial',open:openRental,rowClass:r=>isOn(r)?'r-on':'',
    pre:r=>state.rentals.sort?r:[...r].sort((a,b)=>(isOn(b)-isOn(a))||String(b['Out date']).localeCompare(String(a['Out date']))),
    cols:[{k:'Item',label:'Equipment',html:r=>`<b>${esc(r.Description||r.Item||'')}</b>${idLine(r)?`<div class="s">${esc(idLine(r))}</div>`:''}`},{k:'Order',html:r=>oLink(r.Order)},{k:'Who',html:r=>who(r['Placed by']&&r['Placed by']!=='(unknown)'?r['Placed by']:(r['Who (ordered by)']!=='(unknown)'?r['Who (ordered by)']:'')),v:r=>r['Placed by']&&r['Placed by']!=='(unknown)'?r['Placed by']:(r['Who (ordered by)']!=='(unknown)'?r['Who (ordered by)']:'')},
     {k:'Where',v:r=>r.Job||r['Ship to']||r['Where (ship to / job)']||''},{k:'Days out',v:r=>r._c.days},
@@ -830,6 +861,7 @@ const V={
   app.append(fold('How on-rent spend is estimated',Object.assign(document.createElement('p'),{className:'s',innerHTML:'Running totals for actual rental spend (by year, model, person, and job) live on the admin-only <b>Rental Spend</b> tab. Here, items still on rent without an invoiced amount are <b>estimates</b> from order rates (never invented). No rate on file = price unknown.'})));
  },
 
+ problems(){head('Problems');if(window.Field&&Field.canManageProblems())Field.renderProblemsTab(app)},
  reports(){head('Reports');if(window.Field)Field.renderReportsTab(app)},
  myeq(){head('My Equipment');
   applyTransfers();
@@ -920,7 +952,7 @@ const V={
         +(notMine&&!pending?'':`<button type="button" class="sec me-confirm" data-i="${i}" data-act="not_mine">I don't have this</button>`);
     }
     if(canXfer)actions+=`<button type="button" class="sec me-xfer" data-i="${i}">Transfer</button>`;
-    if(window.Field&&Field.canUse()&&canAct)actions+=`<button type="button" class="sec me-prob" data-i="${i}">Report a problem</button>`;
+    if(window.Field&&Field.canUse()&&String(e.Unit||'').trim())actions+=`<button type="button" class="fl-report-btn me-prob" data-i="${i}">Report a problem</button>`;
     if(actions)actions=`<div class="me-actions">${actions}</div>`;
     const xnote=xferNoteHTML(e);
     const rentTag=e._rental?`<span class="me-rent">Rental ${esc(e._order||'')}</span>`:'';
@@ -932,7 +964,7 @@ const V={
         <span>Cal ${e['Cal date']?esc(fD(e['Cal date'])):'\u2014'}</span>
         <span>Due ${noCal(e)?'\u2014':(e['Due date']?`<span class="due ${dueCls}">${esc(fD(e['Due date']))}</span>`:'\u2014')}</span>
         ${s?soonHTML(s):''} ${tag}</div>${cert}${typo}${siteNote}${xnote}${actions}`;
-    if(pending||notMine||canXfer) return `<div class="${cls}" data-i="${i}">${inner}</div>`;
+    if(pending||notMine||canXfer||actions) return `<div class="${cls}" data-cert-click="${(pending||notMine)&&!canXfer?'':'1'}" data-i="${i}">${inner}</div>`;
     return `<button type="button" class="${cls}" data-i="${i}">${inner}</button>`;
   }).join('');
   const openCert=async(e)=>{
@@ -944,9 +976,9 @@ const V={
     }catch(err){toast(err.message||'Could not open cert')}
   };
   list.querySelectorAll('button.me-card').forEach(btn=>btn.onclick=()=>openCert(p.units[+btn.dataset.i]));
-  if(canXfer)list.querySelectorAll('div.me-card').forEach(card=>{card.onclick=ev=>{if(ev.target.closest('button'))return;openCert(p.units[+card.dataset.i])}});
+  list.querySelectorAll('div.me-card').forEach(card=>{card.onclick=ev=>{if(ev.target.closest('button'))return;if(canXfer||card.dataset.certClick==='1')openCert(p.units[+card.dataset.i])}});
   list.querySelectorAll('.me-xfer').forEach(btn=>btn.onclick=ev=>{ev.preventDefault();ev.stopPropagation();openTransferOut(p.units[+btn.dataset.i],p.name)});
-  list.querySelectorAll('.me-prob').forEach(btn=>btn.onclick=ev=>{ev.preventDefault();ev.stopPropagation();const u=p.units[+btn.dataset.i];Field.openProblemForm({kind:u._rental?'rental':'owned',unit:u.Unit||'',serial:u.Serial||'',own_item_id:null,item_label:descOf(u)||u.Model||u.Unit||''})});
+  list.querySelectorAll('.me-prob').forEach(btn=>btn.onclick=ev=>{ev.preventDefault();ev.stopPropagation();const u=p.units[+btn.dataset.i];const info=unitProblemInfo(u);if(info)Field.openProblemForm(info)});
   list.querySelectorAll('.me-open-cert').forEach(btn=>btn.onclick=ev=>{ev.preventDefault();ev.stopPropagation();openCert(p.units[+btn.dataset.i])});
   list.querySelectorAll('.me-confirm').forEach(btn=>btn.onclick=async ev=>{
     ev.preventDefault();ev.stopPropagation();
@@ -968,7 +1000,7 @@ const V={
   dataExportBar(exportEquipmentCsv);
   const dl=e=>({over:'Overdue',soon:'Due soon',ok:'OK',nodate:'No date',nocal:'No cal required',recal:'Needs recal'})[e._d.k];
   app.append(quickDue('equipment',E));app.append(legend(E.map(e=>e.Holder)));
-  app.append(listView('equipment',E,{what:'description, asset, serial, holder',open:openUnit,rowClass:e=>(e.Status==='MISSING'?'r-miss ':'')+(needsRecal(e)?'r-recal ':'')+'tag-'+(TAGC[tagOf(e).t]||''),
+  app.append(listView('equipment',E,{problem:unitProblemInfo,what:'description, asset, serial, holder',open:openUnit,rowClass:e=>(e.Status==='MISSING'?'r-miss ':'')+(needsRecal(e)?'r-recal ':'')+'tag-'+(TAGC[tagOf(e).t]||''),
    cols:[{k:'Description',label:'Equipment',html:e=>`<b>${esc(descOf(e))}</b>`},{k:'Asset',s:e=>assetOf(e),v:e=>assetOf(e),html:e=>assetOf(e)?esc(assetOf(e)):'—'},{k:'Serial',s:e=>serialOf(e),v:e=>serialOf(e),html:e=>serialOf(e)?esc(serialOf(e)):'—'},{k:'Holder',html:e=>who(e.Holder)},{k:'tag',label:'Tag color',s:e=>tagOf(e).t,v:e=>TAGN[tagOf(e).t]||'None',html:tagDot},{k:'Due date',label:'Cal due',s:e=>e['Due date'],v:e=>e['Due date'],html:e=>e['Due date']?`<span class="due ${e._d.k}">${fD(e['Due date'])}</span>`:''},leftCol,
     {k:'Status',html:e=>pill(statusLabel(e),statusTone(e))}],
    filters:[{k:'Status'},{k:'Holder',v:e=>placeLabel(e.Holder)},{k:'due',label:'Cal due',v:dl},{k:'tag',label:'Tag color',v:e=>TAGN[tagOf(e).t]||'None'}],more:[{k:'Cal tag'},{k:'Model'},{k:'dw',label:'Due window',v:e=>e._d.k==='soon'?'Due in 30 days':dueWin(e._d)}]}));
@@ -977,7 +1009,7 @@ const V={
   const EU={};D.equipment.forEach(e=>{if(e.Unit&&!EU[e.Unit])EU[e.Unit]=e});
   const T=D.tech.map(r=>{const e=EU[r.Unit]||D.equipment.find(x=>x.Unit===r.Unit||(r.Unit&&x.Serial&&x.Serial===r.Unit));return {...r,...(e?{Description:e.Description,Asset:e.Asset||assetOf(e),Serial:e.Serial||r.Serial,Model:e.Model}:{}) ,_eq:e,_tg:e?tagOf(e).t:r['Cal tag'],'Cal due':e?e['Due date']:'',_d:dueInfo(e||{})}});
   app.append(quickDue('tech',T));app.append(legend(T.map(r=>r.Technician)));
-  app.append(listView('tech',T,{what:'tech, description, asset, serial',open:r=>openRow(r.Technician+' · '+(descOf(r)||r.Unit||''),r),
+  app.append(listView('tech',T,{problem:mappedProblemInfo,what:'tech, description, asset, serial',open:r=>openRow(r.Technician+' · '+(descOf(r)||r.Unit||''),r,mappedProblemInfo(r)),
    cols:[{k:'Technician',label:'Tech',html:r=>`<b>${who(r.Technician)}</b>`},{k:'Description',label:'Equipment',html:r=>`<b>${esc(descOf(r)||String(r['Item / note']||'').replace(/\s*\[(JAN|MAY|SEP)\]\s*$/,''))}</b>`},{k:'Asset',s:r=>assetOf(r),v:r=>assetOf(r),html:r=>assetOf(r)?esc(assetOf(r)):'—'},{k:'Serial',s:r=>serialOf(r),v:r=>serialOf(r),html:r=>serialOf(r)?esc(serialOf(r)):'—'},{k:'tag',label:'Tag color',s:r=>r._tg,v:r=>TAGN[r._tg]||'None',html:r=>tagDot({'Cal tag':r._tg})},
     {k:'Cal due',s:r=>r['Cal due'],v:r=>r['Cal due'],html:r=>r['Cal due']?`<span class="due ${r._d.k}">${fD(r['Cal due'])}</span>`:''},leftCol],
    filters:[{k:'Technician',label:'Tech'},{k:'Category'},{k:'tag',label:'Tag color',v:r=>TAGN[r._tg]||'None'}],more:[{k:'Cal tag'},{k:'dw',label:'Due window',v:r=>r._d.k==='soon'?'Due in 30 days':dueWin(r._d)}]}));
@@ -987,7 +1019,7 @@ const V={
  },
  certsneeded(){head('Certs Needed');
   dataExportBar(exportCertsNeededCsv);
-  app.append(listView('cn',D.certs_needed,{what:'description, asset, serial',open:r=>openRow((descOf(r)||r['Unit ID']||'')+' · '+(idLine(r)||''),r),
+  app.append(listView('cn',D.certs_needed,{problem:mappedProblemInfo,what:'description, asset, serial',open:r=>openRow((descOf(r)||r['Unit ID']||'')+' · '+(idLine(r)||''),r,mappedProblemInfo(r)),
    rowClass:r=>/EXPIRED/i.test(r.Category)?'r-miss':/DONE/i.test(r.Category)?'r-ok':'',
    cols:[{k:'Description',label:'Equipment',html:r=>`<b>${esc(descOf(r)||r['Make / Model']||'')}</b>`},{k:'Asset',s:r=>assetOf(r),v:r=>assetOf(r),html:r=>assetOf(r)?esc(assetOf(r)):(r['Unit ID']||'—')},{k:'Serial',s:r=>serialOf(r),v:r=>serialOf(r),html:r=>serialOf(r)?esc(serialOf(r)):'—'},{k:'Category',label:'Status',v:r=>String(r.Category||'').replace(/^\d+\.\s*/,'')}],
    filters:[{k:'Category',label:'Status',v:r=>String(r.Category||'').replace(/^\d+\.\s*/,'')},{k:'Who has it'}]}));
@@ -1253,13 +1285,23 @@ function sourcesEl(){const d=document.createElement('div');
 /* ---------- global search ---------- */
 function gsets(){const all=[['Orders','o',Object.values(OI),x=>`${x.no} · ${x.type} · ${x.who} · ${x.where} · ${x.status}`,x=>openOrder(x.no)],
  ['Live Rentals','r',R,r=>`${r.Description||r.Item} · ${idLine(r)} · ${r.Order} · ${isOn(r)?'On rent':'Returned'}`,openRental],['Equipment','e',D.equipment,r=>`${descOf(r)} · ${idLine(r)} · ${r.Holder} · ${r.Status}`,openUnit],
- ['Tech Assignments','t',D.tech,r=>{const e=(D.equipment||[]).find(x=>x.Unit===r.Unit);return `${r.Technician} · ${descOf(e||r)} · ${idLine(e||r)}`},r=>openRow(r.Technician,r)],['Tech Replies','tr',D.tech_replies,r=>Object.values(r)[0]+' · '+(Object.values(r)[1]||''),r=>openRow(Object.values(r)[0],r)],
+ ['Tech Assignments','t',D.tech,r=>{const e=(D.equipment||[]).find(x=>x.Unit===r.Unit);return `${r.Technician} · ${descOf(e||r)} · ${idLine(e||r)}`},r=>openRow(r.Technician,r,mappedProblemInfo(r))],['Tech Replies','tr',D.tech_replies,r=>Object.values(r)[0]+' · '+(Object.values(r)[1]||''),r=>openRow(Object.values(r)[0],r)],
  ['Certs Needed','c',D.certs_needed,r=>`${descOf(r)||r['Make / Model']} · ${idLine(r)||r['Unit ID']} · ${r.Category}`,r=>openRow(r['Unit ID'],r)]];
  return isSoftware()?all.filter(x=>x[1]==='e'||x[1]==='t'||x[1]==='tr'||x[1]==='c'):all}
 function gsearch(q){const el=document.getElementById('gres');if(!el)return;const terms=q.toLowerCase().split(/\s+/).filter(Boolean);if(!terms.length){el.innerHTML=isSoftware()?'<p class="s">Searches equipment, certs needed, tech assignments and replies.</p>':'<p class="s">Searches orders, rentals, equipment, techs, replies and certs needed.</p>';return}
  let html='',total=0;const map={};for(const [name,id,rows,lab,open] of gsets()){const hits=rows.filter(r=>{const s=(lab(r)+' '+JSON.stringify(r,(k,v)=>k.startsWith('_')||k==='lines'?undefined:v)).toLowerCase();return terms.every(w=>s.includes(w))});if(!hits.length)continue;total+=hits.length;map[id]=[hits,open];
   html+=`<h3>${esc(name)} <span class="s">(${hits.length})</span></h3>`+hits.slice(0,25).map((r,i)=>`<div class="hit" data-g="${id}" data-i="${i}">${linkOrders(lab(r))}</div>`).join('')+(hits.length>25?`<p class="s">+${hits.length-25} more - refine the search</p>`:'')}
  el.innerHTML=total?html:'<p>No matches.</p>';
+ el.querySelectorAll('.hit').forEach(h=>{
+   const id=h.dataset.g,r=map[id][0][+h.dataset.i];
+   const info=window.Field&&Field.canUse()?(id==='e'?unitProblemInfo(r):id==='r'?rentalProblemInfo(r):(id==='t'||id==='c')?mappedProblemInfo(r):null):null;
+   if(info){
+     const d=document.createElement('div');d.className='fl-list-prob';
+     const b=document.createElement('button');b.type='button';b.className='fl-report-btn';b.textContent='Report a problem';
+     b.onclick=e=>{e.preventDefault();e.stopPropagation();Field.openProblemForm(info)};
+     d.append(b);h.append(d);
+   }
+ });
  el.querySelectorAll('.hit').forEach(h=>h.onclick=e=>{if(e.target.closest('a.ord'))return;const [hits,open]=map[h.dataset.g];open(hits[+h.dataset.i])})}
 let tabBeforeSearch=null;
 function openSearch(){if(tab!=='search'){tabBeforeSearch=tab;tab='search';if(location.hash!=='#search')history.replaceState(null,'','#search');render()}}

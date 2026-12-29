@@ -263,3 +263,30 @@ div.me-card{cursor:pointer}
 .fl-rlist li{margin-bottom:4px}
 .fl-res-bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
 .fl-res-bar input{flex:1;min-width:180px;padding:8px 10px;border:1px solid #c5ccd6;border-radius:10px;min-height:40px}
+
+/* ---- Prominent problem reporting and private Problems tab ---- */
+.fl-main-prob{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;background:#fff8e8;border:1px solid #e7c77e;border-radius:12px;padding:10px 12px;margin:8px 0 12px}
+button.fl-report-btn{background:#1f3a5f;color:#fff;border:2px solid #1f3a5f;font-weight:700;min-height:44px;padding:8px 14px;font-size:14px;white-space:nowrap}
+button.fl-report-btn:focus-visible{outline:3px solid #e0a24a;outline-offset:2px}
+.fl-main-prob #fl_main_problem{font-size:16px;padding:8px 20px}
+.fl-main-prob .fl-main-log{margin-left:auto;min-height:44px;font-weight:700}
+.fl-list-prob{margin-top:10px}
+.me-actions button.fl-report-btn{font-size:14px;min-height:44px}
+.fl-log-card{overflow-wrap:anywhere}
+.fl-log-equipment{margin:6px 0;font-size:15px}
+.fl-log-time{margin-left:auto}
+.fl-problem-log .fl-rdesc{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
+.fl-log-card .fl-res-bar{align-items:flex-end}
+.fl-log-card .fl-log-save{min-height:44px}
+#panel .xf input,#panel .xf textarea,#panel .xf select{font-size:16px}
+#fl_psave,#fl_pcancel{min-height:44px}
+@media(max-width:600px){
+ .fl-main-prob{display:grid;grid-template-columns:1fr;gap:8px;padding:10px}
+ .fl-main-prob>button{width:100%;margin:0}
+ .fl-main-prob>span{text-align:center;order:2}
+ .fl-main-prob .fl-main-log{order:3}
+ .me-actions button.fl-report-btn,.fl-list-prob button.fl-report-btn{width:100%}
+ .fl-log-time{width:100%;margin-left:0}
+ .fl-log-card .fl-res-bar>label,.fl-log-card .fl-res-bar>input,.fl-log-card .fl-res-bar>button{width:100%;min-width:0;flex:1 1 100%}
+ #panel .xf .me-actions button{flex:1 1 100%}
+}
