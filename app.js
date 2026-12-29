@@ -529,15 +529,42 @@ function fromHash(){const h=decodeURIComponent(location.hash.slice(1));let m;
  if((m=/^unit=(.*)\|(.*)$/.exec(h))){const e=D.equipment.find(e=>e.Unit===m[1]&&e.Serial===m[2]);if(e)return openUnit(e),true}
  return false}
 
+/* ---------- Service tab (Tristen only; data from public.tristen_service, RLS tjacobs@ only) ---------- */
+let SVC=null;
+function renderService(box,S){SVC=S;
+ if(!S){box.innerHTML='<p class="warn">No service list published yet.</p>';return}
+ const rows=(S.rows||[]).slice().sort((a,b)=>(a.state==='ready'?0:1)-(b.state==='ready'?0:1)||String(a.went_in||'9999').localeCompare(String(b.went_in||'9999'))||String(a.unit).localeCompare(String(b.unit)));
+ const n=rows.length, ready=rows.filter(r=>r.state==='ready').length, shop=n-ready;
+ const today=new Date();const days=r=>{if(!r.went_in)return null;const d=Math.round((Date.UTC(today.getFullYear(),today.getMonth(),today.getDate())-Date.parse(r.went_in+'T00:00:00Z'))/864e5);return d};
+ const unitLbl=r=>r.unit==='PENDING'?`PENDING <span class="s">(no PWS # yet)</span>`:esc(r.unit);
+ const stHTML=r=>r.state==='ready'?pill('Ready','green')+(r.ready_reason?` <span class="s">${esc(r.ready_reason)}</span>`:''):pill('In the shop','amber');
+ const ordHTML=r=>r.service_order?`${oLink(r.service_order)}${r.order_status?` <span class="s">${esc(r.order_status)}</span>`:''}`:'<span class="s">not in portal yet</span>';
+ const certHTML=r=>r.cert?`<button type="button" class="sec sm svc-cert" data-cert="${esc(r.cert)}">Open cal cert</button>`:'<span class="s">no new cert yet</span>';
+ const daysHTML=r=>{const d=days(r);return d==null?'':` <span class="s">(${d} day${d===1?'':'s'})</span>`};
+ const k=`<div class="kpis svc-kpis"><div class="kpi"><b>${n}</b><span>at Intellirent</span></div><div class="kpi svc-ready"><b>${ready}</b><span>ready</span></div><div class="kpi svc-shop"><b>${shop}</b><span>in the shop</span></div></div>`;
+ const note=`<p class="s svc-note">${n} at Intellirent, ${ready} ready. Ready is listed first, then the longest time in the shop. Equipment at cal stays under the person who had it and goes back to them.</p>`;
+ const table=`<div class="tw svc-tw"><table class="svc-table"><thead><tr><th>Status</th><th>Unit</th><th>Model</th><th>Serial</th><th>Whose</th><th>Went in</th><th>Service order</th><th>Facility</th><th>New cal exp</th><th>Cert</th></tr></thead><tbody>${rows.map(r=>`<tr class="${r.state==='ready'?'svc-r-ready':''}"><td>${stHTML(r)}</td><td><b>${unitLbl(r)}</b>${r.kind==='Repair'?' '+pill('Repair','amber'):''}</td><td>${esc(r.model)}</td><td>${esc(r.serial)}</td><td>${r.holder?who(r.holder):'<span class="s">no holder</span>'}</td><td>${r.went_in?fD(r.went_in):'<span class="s">unknown</span>'}${daysHTML(r)}</td><td>${ordHTML(r)}</td><td>${esc(r.facility)||'<span class="s">unknown</span>'}</td><td>${r.new_cal_exp?fD(r.new_cal_exp):''}</td><td>${certHTML(r)}</td></tr>`).join('')||'<tr><td colspan="10" class="s">Nothing is at Intellirent right now.</td></tr>'}</tbody></table></div>`;
+ const cards=`<div class="cards svc-cards">${rows.map(r=>`<div class="crd svc-card ${r.state==='ready'?'svc-r-ready':''}"><div class="ct"><b>${unitLbl(r)}</b> ${esc(r.model)} ${stHTML(r)}</div><div class="cm">
+   <span><em>Serial</em> ${esc(r.serial)}</span><span><em>Whose</em> ${r.holder?who(r.holder):'no holder'}</span>
+   <span><em>Went in</em> ${r.went_in?fD(r.went_in):'unknown'}${daysHTML(r)}</span><span><em>Service order</em> ${ordHTML(r)}</span>
+   <span><em>Facility</em> ${esc(r.facility)||'unknown'}</span>${r.new_cal_exp?`<span><em>New cal exp</em> ${fD(r.new_cal_exp)}</span>`:''}${r.kind==='Repair'?'<span><em>Type</em> Repair</span>':''}</div>
+   <div class="svc-cert-row">${certHTML(r)}</div></div>`).join('')||'<p class="s">Nothing is at Intellirent right now.</p>'}</div>`;
+ box.innerHTML=k+note+table+cards+(S.built?`<p class="s">Service list built ${fmtT(S.built)}</p>`:'');
+ box.querySelectorAll('.svc-cert').forEach(b=>b.onclick=async ev=>{ev.preventDefault();ev.stopPropagation();
+  if(!Auth.live||!Auth.certUrl){toast('Open the live site while signed in to view certs.');return}
+  try{const u=await Auth.certUrl(b.dataset.cert);const w=window.open(u,'_blank','noopener');if(!w)location.href=u}catch(e){toast('Cal cert: '+(e.message||e))}});
+}
 /* ---------- tabs ---------- */
 const TABS=[['myeq','My Equipment'],['problems','Problems'],['rentals','Live Rentals'],['equipment','Equipment'],['tech','Tech Assignments'],['certsneeded','Certs Needed'],
- ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['reports','Reports'],['spend','Rental Spend'],['expiredcals','Expired Cal Sheets'],['estimates','Estimates'],['hr','HR'],['admin','Admin'],['account','Account']];
+ ['orders','Intellirent Orders'],['orderlist','Order List'],['jobs','Jobs'],['reports','Reports'],['spend','Rental Spend'],['expiredcals','Expired Cal Sheets'],['estimates','Estimates'],['hr','HR'],['service','Service'],['admin','Admin'],['account','Account']];
+const isTristen=()=>!Auth.live||String(Auth.email||'').trim().toLowerCase()==='tjacobs@powerwaveserv.com';
 const techOnly=()=>!!(Auth.live&&Auth.role==='user'&&!Auth.isAdmin);
 const myTechName=()=>{const em=String(Auth.email||'').trim().toLowerCase();return (D&&D.tech_emails&&D.tech_emails[em])||null};
 let tab=(location.hash||'#myeq').slice(1);if(/=/.test(tab))tab='myeq';if(tab==='users')tab='admin';if(tab==='rentals'&&!(location.hash||'').slice(1))tab='myeq';
 function nav(){const tabs=TABS.filter(([k])=>{
   if(k==='problems')return !!(window.Field&&(Field.canUse()||Field.canManageProblems()));
   if(k==='account')return !!Auth.live;
+  if(k==='service')return isTristen();
   if(k==='hr')return Auth.hasHr();
   if(k==='reports')return !!(Auth.live&&(Auth.isAdmin||(Auth.role==='user'&&myTechName())));
   if(techOnly())return k==='myeq'||k==='jobs';
@@ -546,6 +573,7 @@ function nav(){const tabs=TABS.filter(([k])=>{
   return true});
  if(tab==='problems'&&!(window.Field&&(Field.canUse()||Field.canManageProblems())))tab='myeq';
  if(tab==='duesoon')tab='myeq';
+ if(tab==='service'&&!isTristen())tab='myeq';
  if(tab==='hr'&&!Auth.hasHr())tab='myeq';
  if(tab==='estimates'&&!Auth.isAdmin)tab='myeq';
  if(tab==='expiredcals'&&!Auth.isAdmin)tab='myeq';
@@ -878,6 +906,9 @@ const V={
   app.append(fold('How on-rent spend is estimated',Object.assign(document.createElement('p'),{className:'s',innerHTML:'Running totals for actual rental spend (by year, model, person, and job) live on the admin-only <b>Rental Spend</b> tab. Here, items still on rent without an invoiced amount are <b>estimates</b> from order rates (never invented). No rate on file = price unknown.'})));
  },
 
+ service(){head('Service');if(!isTristen()){app.insertAdjacentHTML('beforeend','<p class="warn">Not available.</p>');return}
+  const box=document.createElement('div');box.id='svc';box.innerHTML='<p class="s">Loading…</p>';app.append(box);
+  Auth.serviceData().then(S=>renderService(box,S)).catch(e=>{box.innerHTML=`<p class="warn">Could not load the service list: ${esc(e.message||e)}</p>`})},
  problems(){head('Problems');if(window.Field&&(Field.canUse()||Field.canManageProblems()))Field.renderProblemsTab(app)},
  reports(){head('Reports');if(window.Field)Field.renderReportsTab(app)},
  myeq(){head('My Equipment');

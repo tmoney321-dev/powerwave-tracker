@@ -74,6 +74,13 @@ const Auth=(()=>{
   const {data,error}=await sb.from('admin_spend').select('data,built_at').eq('id','current').maybeSingle();
   if(error)throw error;return data?data.data:null}
 
+ /* Tristen-only Service tab data (table public.tristen_service; RLS: tjacobs@ only). Never stored in site_data. */
+ async function serviceData(){
+  if(!live){if(C.LOCAL_DEV){try{const r=await fetch('data/tristen_service.json',{cache:'no-store'});if(r.ok)return r.json()}catch(e){}return null}
+   return null}
+  if(String(email||'').trim().toLowerCase()!=='tjacobs@powerwaveserv.com')return null;
+  const {data,error}=await sb.from('tristen_service').select('data,built_at').eq('id','current').maybeSingle();
+  if(error)throw error;return data?data.data:null}
  /* Site confirmations for assigned units (table equipment_confirmations). Does not edit the tracker xlsx. */
  async function listConfirmations(){
   if(!sb)return [];
@@ -230,5 +237,5 @@ const Auth=(()=>{
    throwIf(error);
   }
  };
- return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,listConfirmations,addConfirmation,listTransferLatest,listTransfers,addTransfer,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,intake,est,field,get canIntakeAdmin(){return !!(live&&intakeAdmin())},get canIntakeHr(){return !!(live&&intakeHr())},get uid(){return uid},get name(){return name},get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
+ return {start,signOut,admin,changePw,pdfUrl,certUrl,colors,saveColor,delColor,pdfList,pdfUpload,adminSpend,serviceData,listConfirmations,addConfirmation,listTransferLatest,listTransfers,addTransfer,hasHr,hrList,hrSave,hrDel,hrProfiles,setHrAccess,intake,est,field,get canIntakeAdmin(){return !!(live&&intakeAdmin())},get canIntakeHr(){return !!(live&&intakeHr())},get uid(){return uid},get name(){return name},get live(){return live},get role(){return role},get email(){return email},get isAdmin(){return role==='admin'}};
 })();

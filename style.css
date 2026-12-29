@@ -284,3 +284,14 @@ button.fl-report-btn:focus-visible{outline:3px solid #e0a24a;outline-offset:2px}
  .fl-log-card .fl-res-bar>label,.fl-log-card .fl-res-bar>input,.fl-log-card .fl-res-bar>button{width:100%;min-width:0;flex:1 1 100%}
  #panel .xf .me-actions button,.fl-problem-form .me-actions button{flex:1 1 100%}
 }
+
+/* Service tab (Tristen only) */
+.svc-cards{display:none}
+.svc-table th{cursor:default}
+tr.svc-r-ready td,.crd.svc-r-ready{background:#eef8f0}
+.crd.svc-r-ready{border-left:5px solid #127a2c}
+.svc-card .svc-cert-row{margin-top:6px}
+.kpi.svc-ready,.svc-kpis .svc-ready{border-left-color:#127a2c}
+.svc-kpis .svc-shop{border-left-color:#d98b00}
+.svc-note{margin:4px 0 8px}
+@media (max-width:900px){.svc-tw{display:none}.svc-cards{display:flex}}
