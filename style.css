@@ -299,3 +299,6 @@ tr.svc-r-ready td,.crd.svc-r-ready{background:#eef8f0}
 .svc-table th,.svc-table td{padding:6px 7px;white-space:normal}
 .svc-table td .s{font-size:12px}
 .svc-table .pill{white-space:nowrap}
+.svc-mm{color:#9a4b00;font-size:12px;font-weight:600;margin-top:4px;white-space:normal}
+.svc-table td .svc-mm{margin-top:0;max-width:220px}
+.svc-notes{margin:4px 0 8px}
