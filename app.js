@@ -519,7 +519,7 @@ const techOnly=()=>!!(Auth.live&&Auth.role==='user'&&!Auth.isAdmin);
 const myTechName=()=>{const em=String(Auth.email||'').trim().toLowerCase();return (D&&D.tech_emails&&D.tech_emails[em])||null};
 let tab=(location.hash||'#myeq').slice(1);if(/=/.test(tab))tab='myeq';if(tab==='users')tab='admin';if(tab==='rentals'&&!(location.hash||'').slice(1))tab='myeq';
 function nav(){const tabs=TABS.filter(([k])=>{
-  if(k==='problems')return !!(window.Field&&Field.canManageProblems());
+  if(k==='problems')return !!(window.Field&&(Field.canUse()||Field.canManageProblems()));
   if(k==='account')return !!Auth.live;
   if(k==='hr')return Auth.hasHr();
   if(k==='reports')return !!(Auth.live&&(Auth.isAdmin||(Auth.role==='user'&&myTechName())));
@@ -527,18 +527,18 @@ function nav(){const tabs=TABS.filter(([k])=>{
   if(isSoftware())return k==='myeq'||k==='equipment'||k==='tech'||k==='certsneeded'||k==='jobs'||k==='search';
   if(k==='admin'||k==='spend'||k==='estimates'||k==='expiredcals')return !!Auth.isAdmin;
   return true});
- if(tab==='problems'&&!(window.Field&&Field.canManageProblems()))tab='myeq';
+ if(tab==='problems'&&!(window.Field&&(Field.canUse()||Field.canManageProblems())))tab='myeq';
  if(tab==='duesoon')tab='myeq';
  if(tab==='hr'&&!Auth.hasHr())tab='myeq';
  if(tab==='estimates'&&!Auth.isAdmin)tab='myeq';
  if(tab==='expiredcals'&&!Auth.isAdmin)tab='myeq';
  if(tab==='reports'&&!(Auth.live&&(Auth.isAdmin||(Auth.role==='user'&&myTechName()))))tab='myeq';
- if(techOnly()&&tab!=='myeq'&&tab!=='account'&&tab!=='jobs'&&tab!=='hr'&&tab!=='reports')tab='myeq';
+ if(techOnly()&&tab!=='myeq'&&tab!=='account'&&tab!=='jobs'&&tab!=='hr'&&tab!=='reports'&&tab!=='problems')tab='myeq';
  if(isSoftware()&&!(['myeq','equipment','tech','certsneeded','jobs','search','account','hr'].includes(tab)))tab='myeq';
  document.body.classList.toggle('tech-only',techOnly());
  document.getElementById('tabs').innerHTML=tabs.map(([k,l])=>`<button role="tab" class="${k===tab?'on':''}" data-t="${k}">${l}</button>`).join('');
  document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;location.hash=tab;render()})}
-function render(){nav();app.innerHTML='';(V[tab]||V.rentals)();if(window.Field)Field.renderMainProblemBar(app);Combo.scan();window.scrollTo(0,0)}
+function render(){nav();app.innerHTML='';(V[tab]||V.rentals)();Combo.scan();window.scrollTo(0,0)}
 const fmtT=t=>t?new Date(t).toLocaleString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+' CT':'';
 const head=h=>{const d=document.createElement('div');d.className='hd';d.innerHTML=`<h1>${h}</h1><span class="s">Data as of ${fmtT(D.built)}</span>`;app.append(d)};
 const noCal=e=>!!(e&&(e._no_cal||e['Cal required']===false||/no cal required/i.test(e['Cal status']||'')));
@@ -861,7 +861,7 @@ const V={
   app.append(fold('How on-rent spend is estimated',Object.assign(document.createElement('p'),{className:'s',innerHTML:'Running totals for actual rental spend (by year, model, person, and job) live on the admin-only <b>Rental Spend</b> tab. Here, items still on rent without an invoiced amount are <b>estimates</b> from order rates (never invented). No rate on file = price unknown.'})));
  },
 
- problems(){head('Problems');if(window.Field&&Field.canManageProblems())Field.renderProblemsTab(app)},
+ problems(){head('Problems');if(window.Field&&(Field.canUse()||Field.canManageProblems()))Field.renderProblemsTab(app)},
  reports(){head('Reports');if(window.Field)Field.renderReportsTab(app)},
  myeq(){head('My Equipment');
   applyTransfers();

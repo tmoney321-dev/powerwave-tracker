@@ -455,52 +455,6 @@ var Field = (() => {
     };
   }
 
-  /* ---------- 3. Equipment Problem Report ---------- */
-  function openProblemForm(info) {
-    const p = openPanel('Report a problem',
-      '<div class="xf">' +
-        '<p class="s"><b>' + esc(info.item_label) + '</b><br>' + esc(info.unit) + (info.serial ? ' · S/N ' + esc(info.serial) : '') + '</p>' +
-        '<label class="xf-l">What is wrong? (required)<textarea id="fl_pdesc" rows="3" maxlength="1000" placeholder="e.g. broken lead, cracked screen, will not power on"></textarea></label>' +
-        '<label class="xf-l">Photo <span class="s">(optional, private)</span><input type="file" id="fl_pphoto" accept="image/*"></label>' +
-        '<p class="warn" id="fl_pmsg" hidden></p>' +
-        '<div class="me-actions"><button type="button" id="fl_psave">Submit report</button><button type="button" class="sec" id="fl_pcancel">Cancel</button></div>' +
-      '</div>'
-    );
-    const msg = t => { const m = p.querySelector('#fl_pmsg'); m.hidden = !t; m.textContent = t || ''; };
-    p.querySelector('#fl_pcancel').onclick = closePanel;
-    p.querySelector('#fl_psave').onclick = async () => {
-      const desc = p.querySelector('#fl_pdesc').value.trim();
-      if (!desc) return msg('Describe the problem.');
-      const btn = p.querySelector('#fl_psave');
-      btn.disabled = true;
-      msg('');
-      try {
-        const file = p.querySelector('#fl_pphoto').files[0] || null;
-        const photo_path = file ? await Auth.field.upload('problems', file) : null;
-        const saved = await Auth.field.addProblem({
-          kind: info.kind,
-          unit: info.unit,
-          serial: info.serial || '',
-          own_item_id: info.own_item_id || null,
-          item_label: info.item_label,
-          model: String(info.model || ''),
-          description: desc,
-          photo_path
-        });
-        if (saved && saved.id) {
-          Auth.field.notify('equipment_problem', saved.id);
-        }
-        closePanel();
-        await refresh();
-        render();
-        toast('Problem reported');
-      } catch (e) {
-        btn.disabled = false;
-        msg((e && e.message) || 'Could not report problem');
-      }
-    };
-  }
-
   /* ---------- 4. Add / Edit My Own Item ("No PWS #") ---------- */
   function openOwnItemForm(existing) {
     const isEdit = !!(existing && existing.id);
@@ -804,8 +758,9 @@ var Field = (() => {
     };
   }
 
-  function openProblemPicker() {
-    if (!canUse()) return;
+  let pendingProblem = null;
+
+  function problemCatalog() {
     applyTransfers();
     const all = [], seen = new Set();
     const add = (info, group) => {
@@ -813,7 +768,7 @@ var Field = (() => {
       const key = [info.kind,norm(info.unit),norm(info.serial),info.own_item_id || ''].join('|');
       if (seen.has(key)) return;
       seen.add(key);
-      all.push({...info,group});
+      all.push({...info,group,key});
     };
     const mine = myTechName();
     const people = D.people_equipment || [];
@@ -823,53 +778,143 @@ var Field = (() => {
     people.filter(p => p.location && p.name === 'Job Trailer').forEach(p => (p.units || []).forEach(u => add(unitProblemInfo(u),'Job Trailer')));
     (D.equipment || []).forEach(u => add(unitProblemInfo(u),'Other equipment'));
     (D.rentals || []).filter(isOn).forEach(r => add(rentalProblemInfo(r),'Current rentals'));
+    return all;
+  }
 
-    const p = openPanel('Report a problem',
-      '<div class="xf"><label class="xf-l">Which equipment has a problem?' +
-      '<input type="search" id="fl_pick_q" placeholder="Search unit, serial, or model" autocomplete="off"></label>' +
-      '<div class="xf-results fl-pick-results" id="fl_pick_results"></div>' +
-      '<div class="me-actions"><button type="button" class="sec" id="fl_pick_cancel">Cancel</button></div></div>');
-    const results = p.querySelector('#fl_pick_results');
+  function openProblemForm(info) {
+    if (!canUse() || !info) return;
+    closePanel();
+    pendingProblem = {...info};
+    tab = 'problems';
+    location.hash = 'problems';
+    render();
+  }
+
+  function renderProblemForm(container) {
+    if (!canUse()) return;
+    const all = problemCatalog();
+    let selected = '';
+    if (pendingProblem) {
+      const key = [pendingProblem.kind,norm(pendingProblem.unit),norm(pendingProblem.serial),pendingProblem.own_item_id || ''].join('|');
+      if (!all.some(x => x.key === key)) all.unshift({...pendingProblem,group:'Selected equipment',key});
+      selected = key;
+      pendingProblem = null;
+    }
+    const box = document.createElement('section');
+    box.className = 'fl-problem-form';
+    box.innerHTML = '<h2>Report a problem</h2><div class="xf">' +
+      '<label class="xf-l">Find equipment<input type="search" id="fl_pick_q" placeholder="Search unit, serial, or model" autocomplete="off"></label>' +
+      '<label class="xf-l">Equipment (required)<select id="fl_pick_unit" data-plain required></select></label>' +
+      '<p class="s" id="fl_pick_selected" hidden></p>' +
+      '<label class="xf-l">What is wrong? (required)<textarea id="fl_pdesc" rows="3" maxlength="1000" placeholder="e.g. broken lead, cracked screen, will not power on"></textarea></label>' +
+      '<label class="xf-l">Photo <span class="s">(optional, private)</span><input type="file" id="fl_pphoto" accept="image/*"></label>' +
+      '<p class="warn" id="fl_pmsg" hidden></p>' +
+      '<div class="me-actions"><button type="button" id="fl_psave">Submit report</button><button type="button" class="sec" id="fl_pcancel">Clear</button></div>' +
+      '</div>';
+    const heading=container.querySelector('.hd');if(heading)heading.after(box);else container.prepend(box);
+
+    const search = box.querySelector('#fl_pick_q');
+    const select = box.querySelector('#fl_pick_unit');
+    const detail = box.querySelector('#fl_pick_selected');
+    const desc = box.querySelector('#fl_pdesc');
+    const photo = box.querySelector('#fl_pphoto');
+    const save = box.querySelector('#fl_psave');
+    const msg = t => { const m=box.querySelector('#fl_pmsg'); m.hidden=!t; m.textContent=t || ''; };
+
     const draw = () => {
-      const terms = p.querySelector('#fl_pick_q').value.toLowerCase().split(/\s+/).filter(Boolean);
-      const hits = all.map((x,i) => ({x,i})).filter(({x}) => {
+      const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const groups = new Map();
+      for (const x of all) {
         const text = [x.unit,x.serial,x.model,x.item_label,x.group].join(' ').toLowerCase();
-        return terms.every(t => text.includes(t));
-      });
-      // With no search, start with the user's equipment and the Job Trailer.
-      const local = hits.filter(({x}) => ['Your equipment','Your added items','Job Trailer'].includes(x.group));
-      const shown = terms.length ? hits.slice(0,60) : (local.length ? local : hits.slice(0,30));
-      results.innerHTML = shown.map(({x,i}) =>
-        '<button type="button" class="xf-hit" data-i="' + i + '"><b>' + esc(x.item_label) + '</b>' +
-        '<div class="s">' + esc([x.unit,x.serial ? 'S/N ' + x.serial : '',x.group].filter(Boolean).join(' · ')) + '</div></button>'
-      ).join('') || '<p class="s">No matching equipment.</p>';
-      if (!terms.length) results.insertAdjacentHTML('afterbegin','<p class="s">Choose equipment below, or search to find another unit.</p>');
-      if (terms.length && hits.length > 60) results.insertAdjacentHTML('beforeend','<p class="s">More matches exist. Type more to narrow the search.</p>');
-      results.querySelectorAll('.xf-hit').forEach(b => b.onclick = () => openProblemForm(all[+b.dataset.i]));
+        if (x.key !== selected && !terms.every(t => text.includes(t))) continue;
+        if (!groups.has(x.group)) groups.set(x.group,[]);
+        groups.get(x.group).push(x);
+      }
+      let html = '<option value="">' + (groups.size ? 'Choose equipment' : 'No matching equipment') + '</option>';
+      for (const [group,items] of groups) {
+        html += '<optgroup label="' + esc(group) + '">' + items.map(x =>
+          '<option value="' + esc(x.key) + '"' + (x.key === selected ? ' selected' : '') + '>' +
+          esc([x.unit,x.item_label,x.serial ? 'S/N ' + x.serial : ''].filter(Boolean).join(' · ')) + '</option>'
+        ).join('') + '</optgroup>';
+      }
+      select.innerHTML = html;
+      select.value = selected;
+      showSelected();
     };
-    p.querySelector('#fl_pick_q').oninput = draw;
-    p.querySelector('#fl_pick_cancel').onclick = closePanel;
+    const showSelected = () => {
+      const x = all.find(item => item.key === selected);
+      detail.hidden = !x;
+      detail.textContent = x ? [x.item_label,x.unit,x.serial ? 'S/N ' + x.serial : ''].filter(Boolean).join(' · ') : '';
+    };
+    let submitting = false;
+    let uploadedFile = null;
+    let uploadedPath = null;
+    search.oninput = draw;
+    select.onchange = () => { selected=select.value; showSelected(); };
+    box.querySelector('#fl_pcancel').onclick = () => {
+      if (submitting) return;
+      selected=''; search.value=''; desc.value=''; photo.value='';
+      uploadedFile=null; uploadedPath=null;
+      msg(''); draw();
+    };
+    save.onclick = async () => {
+      if (submitting) return;
+      const info = all.find(x => x.key === selected);
+      if (!info) { msg('Choose the equipment.'); select.focus(); return; }
+      const description = desc.value.trim();
+      if (!description) { msg('Describe the problem.'); desc.focus(); return; }
+      submitting=true;
+      save.disabled=true;
+      msg('');
+      try {
+        const file=photo.files[0] || null;
+        if (file && file !== uploadedFile) {
+          uploadedPath=await Auth.field.upload('problems',file);
+          uploadedFile=file;
+        }
+        const saved=await Auth.field.addProblem({
+          kind:info.kind,
+          unit:String(info.unit),
+          serial:String(info.serial || ''),
+          own_item_id:info.own_item_id || null,
+          item_label:info.item_label,
+          model:String(info.model || ''),
+          description,
+          photo_path:file ? uploadedPath : null
+        });
+        if (saved && saved.id) Auth.field.notify('equipment_problem',saved.id);
+      } catch (e) {
+        submitting=false;
+        save.disabled=false;
+        msg((e && e.message) || 'Could not report problem');
+        return;
+      }
+      await refresh();
+      if (box.isConnected && tab === 'problems') render();
+      toast('Problem reported. It has been saved.');
+    };
     draw();
   }
 
-  function renderMainProblemBar(container) {
+  async function renderProblemsTab(container) {
     if (!canUse() && !canManageProblems()) return;
-    const bar = document.createElement('div');
-    bar.className = 'fl-main-prob';
-    const n = OPEN_FLAGS.reduce((sum,f) => sum + (f.open_count || 0),0);
-    bar.innerHTML =
-      (canUse() ? '<button type="button" class="fl-report-btn" id="fl_main_problem">Report a problem</button><span class="s">Broken, damaged, or not working?</span>' : '') +
-      (canManageProblems() && tab !== 'problems' ? '<button type="button" class="sec fl-main-log" id="fl_main_log">View problems' + (n ? ' (' + n + ' unresolved)' : '') + '</button>' : '');
-    const b = bar.querySelector('#fl_main_problem');
-    if (b) b.onclick = openProblemPicker;
-    const log = bar.querySelector('#fl_main_log');
-    if (log) log.onclick = () => { tab='problems'; location.hash='problems'; render(); };
-    const h = container.querySelector('.hd');
-    if (h) h.after(bar); else container.prepend(bar);
+    // The form is inserted at the beginning, above Tristen's private log.
+    if (canManageProblems()) {
+      const h=document.createElement('h2');
+      h.textContent='Problem log';
+      container.append(h);
+      const loading=renderProblemLog(container);
+      // Keep the form first regardless of when the log finishes loading.
+      renderProblemForm(container);
+      await loading;
+    } else {
+      renderProblemForm(container);
+    }
   }
 
+
   let problemFilter = 'all';
-  async function renderProblemsTab(container) {
+  async function renderProblemLog(container) {
     if (!canManageProblems()) return;
     const box = document.createElement('section');
     box.className = 'fl-problem-log';
@@ -923,7 +968,11 @@ var Field = (() => {
       box.querySelector('#fl_log_filter').onchange = ev => { problemFilter=ev.target.value; draw(); };
       box.querySelector('#fl_log_refresh').onclick = async () => {
         await refresh();
-        if (tab === 'problems') render();
+        if (box.isConnected && tab === 'problems') {
+          const parent=box.parentNode;
+          box.remove();
+          renderProblemLog(parent);
+        }
       };
       box.querySelectorAll('.fl-log-card').forEach(card => {
         const r = rows.find(x => x.id === card.dataset.id);
@@ -968,7 +1017,6 @@ var Field = (() => {
     openOwnItemForm,
     renderReportsTab,
     canManageProblems,
-    renderMainProblemBar,
     renderProblemsTab
   };
 })();
