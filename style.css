@@ -294,4 +294,8 @@ tr.svc-r-ready td,.crd.svc-r-ready{background:#eef8f0}
 .kpi.svc-ready,.svc-kpis .svc-ready{border-left-color:#127a2c}
 .svc-kpis .svc-shop{border-left-color:#d98b00}
 .svc-note{margin:4px 0 8px}
-@media (max-width:900px){.svc-tw{display:none}.svc-cards{display:flex}}
+@media (max-width:1200px){.svc-tw{display:none}.svc-cards{display:flex}}
+.svc-table{font-size:13px;table-layout:auto}
+.svc-table th,.svc-table td{padding:6px 7px;white-space:normal}
+.svc-table td .s{font-size:12px}
+.svc-table .pill{white-space:nowrap}
