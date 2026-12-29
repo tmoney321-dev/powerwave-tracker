@@ -81,7 +81,24 @@ function rentalCalc(r){const out=pd(r['Out date']);const end=pd(r['Return/close 
  else if(r['Net daily']!=null)basis='rate known, return date unknown';
  return {days:d,spent,basis,est:r['Spend kind']!=='actual'}}
 let ONRENT=null;   // admin-only on-rent list rates from admin_spend.on_rent_rates (never in site_data)
-async function loadOnRentRates(){if(!Auth.live||!Auth.isAdmin){ONRENT=null;return}try{const S=await Auth.adminSpend();ONRENT=(S&&S.on_rent_rates)||null}catch(e){ONRENT=null}}
+async function loadOnRentRates(){if(!Auth.isAdmin){ONRENT=null;return}try{const S=await Auth.adminSpend();ONRENT=(S&&S.on_rent_rates)||null}catch(e){ONRENT=null}}
+/* Money lock (2026-12-29): site_data carries no dollar amounts. Admins get them from admin_spend.site_money (admin-only RLS)
+   and put them back in the same places before anything renders, so admin screens look exactly as before. */
+const MONEY_RID=r=>['Order','Barcode','Serial','Item'].map(k=>String(r[k]??'')).join('\u0001');
+function mergeSiteMoney(M){if(!M||!D)return;
+ const R0=D.rentals||[],O0=D.orders||[];
+ const rIdx=new Map();R0.forEach((r,i)=>{const k=MONEY_RID(r);if(!rIdx.has(k))rIdx.set(k,i)});
+ (M.rentals||[]).forEach(e=>{let r=R0[e.i];const id=(e.id||[]).map(v=>String(v??'')).join('\u0001');
+  if(!r||MONEY_RID(r)!==id){const j=rIdx.get(id);r=j==null?null:R0[j]}if(r)Object.assign(r,e.f||{})});
+ const oIdx=new Map();O0.forEach((o,i)=>{if(!oIdx.has(o.Order))oIdx.set(o.Order,i)});
+ const ord=e=>{let o=O0[e.i];if(!o||o.Order!==e.id){const j=oIdx.get(e.id);o=j==null?null:O0[j]}return o};
+ (M.orders||[]).forEach(e=>{const o=ord(e);if(o)Object.assign(o,e.f||{})});
+ (M.order_notes||[]).forEach(e=>{const o=ord(e);if(o)o.Note=e.note});
+ if(Array.isArray(M.quotes))D.quotes=M.quotes;
+ if(Array.isArray(M.gaps))D.gaps=M.gaps;
+ (M.extra||[]).forEach(e=>{let t=D;const p=e.p||[];for(let n=0;n<p.length-1&&t!=null;n++)t=t[p[n]];if(t!=null&&p.length)t[p[p.length-1]]=e.v})}
+async function loadAdminMoney(){if(!Auth.isAdmin){ONRENT=null;return}let S=null;try{S=await Auth.adminSpend()}catch(e){S=null}
+ ONRENT=(S&&S.on_rent_rates)||null;if(S&&S.site_money)mergeSiteMoney(S.site_money)}
 const onRentRate=(no,bc)=>ONRENT&&bc?(ONRENT.rows||[]).find(x=>x.Order===String(no||'').toUpperCase()&&x.Barcode===String(bc).toUpperCase()&&x['Rate kind']==='list'):null;
 const listRateText=q=>[q['List daily']!=null&&'list '+usd2(q['List daily'])+'/day',q['List monthly']!=null&&'list '+usd2(q['List monthly'])+'/mo'].filter(Boolean).join(' · ')+(q['Net daily']==null?' (net unknown)':'');
 let R=[],OI={},PDFX=null,PDFALL=null;   // PDFX: live bucket listing (order no -> [file names]) or null offline   // rentals with calc; order index
@@ -1188,7 +1205,7 @@ function intakeKnown(hrRows){const pk=s=>String(s||'').toUpperCase().replace(/[^
  (hrRows||[]).forEach(r=>r.person_name&&people.add(r.person_name));
  const jobs=new Set([...((D.job_board&&D.job_board.jobs)||[]).map(j=>j.Job),...(hrRows||[]).map(r=>r.job_name),...(D.rentals||[]).map(r=>r.Job)].filter(j=>j&&j!=='Unassigned'));
  return {people:[...people].sort(),jobs:[...jobs].sort(),aliases}}
-async function intakeRefresh(){try{D=await Auth.start();await Intake.overlay(D);XFER_BASE=null;applyTransfers();await loadPdfIndex();prep()}catch(e){toast('Reload failed: '+e.message)}render()}
+async function intakeRefresh(){try{D=await Auth.start();await Intake.overlay(D);await loadAdminMoney();XFER_BASE=null;applyTransfers();await loadPdfIndex();prep()}catch(e){toast('Reload failed: '+e.message)}render()}
 /* ---------- Admin sub-views ---------- */
 const COLORDEF=n=>{const k=pKey(n);let h=0;for(const c of k)h=(h*31+c.charCodeAt(0))>>>0;return PERSON_COLORS[k]||PAL[h%PAL.length]};
 function peopleSeen(){const c={};const add=n=>{if(blank(n))return;const k=pKey(n);if(NOPERSON.test(k)||/^(OFFICE|LEASE|DAMAGED)/.test(k))return;c[n]=(c[n]||0)+1};
@@ -1310,7 +1327,7 @@ document.getElementById('gq').addEventListener('input',e=>{if(techOnly())return;
 document.getElementById('gq').addEventListener('keydown',e=>{if(techOnly())return;if(e.key==='Enter'&&e.target.value.trim()){openSearch();gsearch(e.target.value)}if(e.key==='Escape')closeSearch()});
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);const w=narrow();rz=setTimeout(()=>{if(w!==window._nw){window._nw=w;if(D)render()}},200)});
 
-(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{}),refreshTransfers().catch(()=>{}),window.Field?Field.refresh().catch(()=>{}):Promise.resolve(),loadOnRentRates()])}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
+(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{}),refreshTransfers().catch(()=>{}),window.Field?Field.refresh().catch(()=>{}):Promise.resolve()]);await loadAdminMoney()}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
  setInterval(()=>{if(tab==='rentals'&&document.getElementById('panel').hidden&&!document.activeElement.matches('input,select')){prep();render()}},6*3600e3)})();
 window.addEventListener('hashchange',()=>{if(!D)return;if(fromHash())return;closePanel();const t=location.hash.slice(1);if(t&&!/=/.test(t)&&t!==tab){tab=t;render()}});
 window.addEventListener('popstate',()=>{if(!D)return;if(!/^#(order|unit|rental|job)=/.test(location.hash)){const p=document.getElementById('panel');if(!p.hidden){p.hidden=true;p.innerHTML='';document.body.classList.remove('noscroll')}}else fromHash()});

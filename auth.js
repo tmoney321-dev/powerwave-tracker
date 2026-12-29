@@ -1,6 +1,7 @@
 'use strict';
 /* Auth layer: Supabase email+password, roles in public.profiles (admin / user=Tech / software_access=Software Access / pending), enforced by RLS server-side.
-   Admins and techs read full site data via RPC public.site_data_current(). Software Access gets a scrubbed payload with no pricing. */
+   Everyone reads site data via RPC public.site_data_current(); site_data holds no dollar amounts (money lock 2026-12-29).
+   Admins load the dollar amounts separately from public.admin_spend (admin_spend.site_money, RLS admin-only). */
 const Auth=(()=>{
  const C=window.PW_CONFIG||{};const live=!!(C.SUPABASE_URL&&C.SUPABASE_ANON_KEY);
  const sb=live?window.supabase.createClient(C.SUPABASE_URL,C.SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'pws-auth'}}):null;
