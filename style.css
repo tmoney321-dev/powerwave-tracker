@@ -302,3 +302,8 @@ tr.svc-r-ready td,.crd.svc-r-ready{background:#eef8f0}
 .svc-mm{color:#9a4b00;font-size:12px;font-weight:600;margin-top:4px;white-space:normal}
 .svc-table td .svc-mm{margin-top:0;max-width:220px}
 .svc-notes{margin:4px 0 8px}
+
+.cal-cert-block{margin:10px 0 8px}
+.cal-cert-files{margin:4px 0 12px;font-size:13px;color:#5a6573}
+.cal-cert-files summary{cursor:pointer}
+.cal-cert-files .path{display:inline-block;margin-top:4px}

@@ -144,7 +144,7 @@ function listView(key,rows,cfg){
   if(r.length>st.n)tw.insertAdjacentHTML('beforeend',`<div class="more"><button class="sec sm" data-more>Show more (${r.length-st.n} left)</button></div>`);
   if(prob)tw.querySelectorAll('.fl-list-prob-btn').forEach(b=>b.onclick=ev=>{ev.preventDefault();ev.stopPropagation();const info=prob(show[+b.closest('[data-i]').dataset.i]);if(info)Field.openProblemForm(info)});
   tw.querySelectorAll('th').forEach(th=>th.onclick=()=>{const k=th.dataset.k;if(st.sort===k)st.dir*=-1;else{st.sort=k;st.dir=1}draw()});
-  tw.querySelectorAll('[data-i]').forEach(el=>{const open=e=>{if(e.target.closest('a.ord')||e.target.closest('.fl-list-prob-btn'))return;cfg.open&&cfg.open(show[+el.dataset.i])};el.onclick=open;el.onkeydown=e=>{if(e.key==='Enter')open(e)}});
+  tw.querySelectorAll('[data-i]').forEach(el=>{const open=e=>{if(e.target.closest('a.ord')||e.target.closest('.fl-list-prob-btn')||e.target.closest('.unit-cal-cert'))return;cfg.open&&cfg.open(show[+el.dataset.i])};el.onclick=open;el.onkeydown=e=>{if(e.key==='Enter')open(e)}});
   const m=tw.querySelector('[data-more]');if(m)m.onclick=()=>{st.n+=200;draw()}}
  wrap.querySelector('.q').oninput=e=>{st.q=e.target.value;st.n=100;draw()};
  wrap.querySelectorAll('select[data-f]').forEach(s=>s.onchange=()=>{st.f[s.dataset.f]=s.value;st.n=100;draw()});
@@ -235,6 +235,52 @@ const sortedUnique=a=>[...new Set((a||[]).filter(Boolean))].sort(Combo.numCmp);
 
 /* ---------- detail panel (full-screen sheet on phones, side panel on desktop) ---------- */
 const HIDE=/^(_|Sources?$|Source$|Email source|ConversationID|Conversation ID|PDF$|PDF files|Date basis|Tracker check|Price basis|Spend kind|Sources)/i;
+
+/* Shared cal cert button. Auth.certUrl enforces the existing per-user certificate access on the server. */
+const calCertPath=e=>String((e&&e['Cert PDF'])||'').trim();
+function calCertBtn(path,small=false){path=String(path||'').trim();return path?'<button type="button" class="btn sec '+(small?'sm ':'')+'unit-cal-cert" data-cert="'+esc(path)+'">Cal cert</button>':''}
+function rentalCalCert(r){
+ const own=calCertPath(r);if(own||!r)return own;
+ const serial=String(r.Serial||'').trim();if(!serial||/^n\/?a$/i.test(serial))return '';
+ const paths=r.Certs||[];
+ const found=[...new Set(((D&&D.equipment)||[]).filter(e=>e.Serial===r.Serial&&calCertPath(e)&&(e.Certs||[]).some(p=>paths.includes(p))).map(calCertPath))];
+ return found.length===1?found[0]:'';
+}
+function rowCalCert(r){
+ if(!r||typeof r!=='object')return '';
+ const own=calCertPath(r);if(own)return own;
+ const E=(D&&D.equipment)||[];
+ let e=null;
+ if(Object.prototype.hasOwnProperty.call(r,'_eq'))e=r._eq;
+ else if(r.Technician!==undefined&&r.Unit!==undefined)e=E.find(x=>x.Unit&&x.Unit===r.Unit)||E.find(x=>r.Unit&&x.Serial&&x.Serial===r.Unit);
+ else if('What is needed' in r)e=E.find(x=>x.Unit&&x.Unit===r['Unit ID'])||E.find(x=>x.Unit&&x.Unit===r.Asset);
+ return calCertPath(e);
+}
+function calCertSection(path,files,empty=''){
+ const list=Array.isArray(files)?files:(files?[files]:[]);
+ const spans=list.map(p=>'<span class="path">'+esc(p)+'</span>');
+ if(path)return '<div class="cal-cert-block">'+calCertBtn(path)+'</div>'+(list.length?'<details class="cal-cert-files"><summary>Dropbox file location'+(list.length>1?'s':'')+'</summary>'+spans.join('<br>')+'</details>':'');
+ return list.length?'<h3>Cert file(s)</h3>'+spans.join(''):empty;
+}
+function calCertError(err){
+ const m=String((err&&err.message)||err||'');
+ if(/not allowed|not approved|denied|forbidden|unauthorized|permission|row.level|not signed in|invalid session|\b(401|403)\b/i.test(m))return 'This cal cert is not available to your account. Ask an admin if you need access.';
+ if(/not found|404/i.test(m))return 'Cal cert: this certificate file could not be found.';
+ return 'Could not open the cal cert. Please try again.';
+}
+async function openCalCert(path){
+ if(!path){toast('Cert not on file');return}
+ if(!Auth.live||!Auth.certUrl){toast('Open the live site while signed in to view certs.');return}
+ try{const u=await Auth.certUrl(path);const w=window.open(u,'_blank','noopener');if(!w)location.href=u}
+ catch(err){toast(calCertError(err))}
+}
+document.addEventListener('click',ev=>{
+ const b=ev.target&&ev.target.closest?ev.target.closest('.unit-cal-cert'):null;
+ if(!b)return;
+ ev.preventDefault();ev.stopPropagation();
+ openCalCert(b.dataset.cert);
+},true);
+
 function kv(obj,skip=[]){return `<dl class="kv">${Object.entries(obj).filter(([k,v])=>!HIDE.test(k)&&!skip.includes(k)&&!blank(v)).map(([k,v])=>{
  const val=Array.isArray(v)?v.map(x=>esc(x)).join('<br>'):typeof v==='number'&&/rate|daily|monthly|invoic|total|price|spent/i.test(k)?usd2(v):linkOrders(fD(v));
  return `<dt>${esc(k)}</dt><dd>${val}</dd>`}).join('')}</dl>`}
@@ -258,7 +304,8 @@ function openOrder(no){if(isSoftware()){toast('Order details are not available f
   const money=adm?`<div class="lm">${[r['Net daily']!=null&&usd2(r['Net daily'])+'/day',r['Net monthly']!=null&&usd2(r['Net monthly'])+'/mo',r['List daily']&&r['Net daily']==null&&'list '+usd2(r['List daily'])+'/day',(()=>{const q=r['List daily']==null&&r['Net daily']==null&&onRentRate(r.Order,r.Barcode);return q&&listRateText(q)})()].filter(Boolean).join(' · ')}</div>
   <div class="lm">${c.spent!=null?`<b>${usd2(c.spent)}</b> ${c.est?pill('estimate','amber'):pill('actual invoiced','green')}`:'<span class="unk">price unknown</span>'}${r['History scope']==='Carried over'?' <span class="s">carried over, may be partial</span>':''}</div>`:'';
   const calBits=[r['Cal date']&&('cal '+fD(r['Cal date'])),noCal(r)?(r['Cal status']||'No cal required'):(r['Cal exp']&&('due '+fD(r['Cal exp'])))].filter(Boolean).join(' · ');
-  const certBtn=(adm&&r['Cert PDF']&&Auth.live&&Auth.pdfUrl)?`<button type="button" class="btn sec cert-open" data-cert="${esc(r['Cert PDF'])}">Cal cert</button>`:'';
+  const orderCerts=[...new Set((D.equipment||[]).filter(e=>e.Serial&&e.Serial===r.Serial&&calCertPath(e)).map(calCertPath))];
+  const certBtn=calCertBtn(rentalCalCert(r)||(orderCerts.length===1?orderCerts[0]:''));
   const certPaths=certs.length?certs.map(p=>`<span class="path">${esc(p)}</span>`).join(' '):'';
   return `<div class="line ${isOn(r)?'r-on':''}"><div class="lt"><b>${esc(r.Item)}</b> ${stPill(r)}</div>
   <div class="lm">${[r.Barcode&&'Barcode '+esc(r.Barcode),r.Serial&&'S/N '+esc(r.Serial),c.days!=null&&c.days+' days',r['Out date']&&'out '+fD(r['Out date']),r['Return/close date']&&'back '+fD(r['Return/close date']),r['Billed through']&&'billed thru '+fD(r['Billed through'])].filter(Boolean).join(' · ')}</div>
@@ -283,12 +330,6 @@ function openOrder(no){if(isSoftware()){toast('Order details are not available f
  const p=openPanel('Order '+no,html,'order='+no);
  if(adm){
   p.querySelectorAll('.pdf').forEach(el=>renderOrderPdf(el));
-  p.querySelectorAll('.cert-open').forEach(btn=>btn.onclick=async()=>{
-   try{
-    const u=await Auth.pdfUrl(btn.dataset.cert);
-    const w=window.open(u,'_blank','noopener'); if(!w) location.href=u;
-   }catch(e){toast('Cal cert: '+(e.message||e))}
-  });
  }
 }
 const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -318,7 +359,7 @@ async function renderOrderPdf(el){
 function openRental(r){openRentalDetails(r);if(!isSoftware())addPanelProblemButton(rentalProblemInfo(r))}
 function openRentalDetails(r){if(isSoftware()){toast('Rental details are not available for Software Access.');return}const c=r._c;openPanel(r.Item,`<p>${stPill(r)} ${oLink(r.Order)}</p>
  <div class="tots"><div><b>${c.spent!=null?usd2(c.spent):'?'}</b><span>${c.spent==null?'price unknown':c.est?'estimate':'actual invoiced'}</span></div><div><b>${c.days??''}</b><span>days</span></div></div>
- ${kv({...r,'Days out':c.days},['Item','Status','Order','Who (ordered by)','Where (ship to / job)'])}${(Auth.isAdmin&&c.spent==null&&r['List daily']==null&&onRentRate(r.Order,r.Barcode))?`<p class="s">${esc(listRateText(onRentRate(r.Order,r.Barcode)))}</p>`:''}<p class="s">${esc(c.basis||'')}</p>`,'rental='+r._i)}
+ ${calCertSection(rentalCalCert(r),r.Certs)}${kv({...r,'Days out':c.days},['Item','Status','Order','Who (ordered by)','Where (ship to / job)','Cert PDF','Certs'])}${(Auth.isAdmin&&c.spent==null&&r['List daily']==null&&onRentRate(r.Order,r.Barcode))?`<p class="s">${esc(listRateText(onRentRate(r.Order,r.Barcode)))}</p>`:''}<p class="s">${esc(c.basis||'')}</p>`,'rental='+r._i)}
 const descOf=e=>(e&&(e.Description||e.Model||e.Item||e['Make / Model']||'')).trim();
 const assetOf=e=>{for(const v of [e&&e.Asset,e&&e.Unit,e&&e['Unit ID'],e&&e.Barcode]){const u=String(v||'').trim();if(/^(PWS|R|I)\d+/i.test(u))return u.replace(/^pws/i,'PWS').replace(/^r/i,'R').replace(/^i/i,'I')}return ''};
 const serialOf=e=>{const s=String((e&&e.Serial)||'').trim();return(!s||/^n\/?a$/i.test(s))?'':s};
@@ -328,7 +369,7 @@ function openUnit(e){openUnitDetails(e);addPanelProblemButton(unitProblemInfo(e)
 function openUnitDetails(e){const d=dueInfo(e);openPanel(descOf(e)||(e.Unit+' · '+e.Model),`<p>${pill(statusLabel(e),statusTone(e))} ${recalBadge(e)} <span class="due ${d.k}">${esc(d.t)}</span> ${leftHTML(d)} ${tagDot(e)} ${who(e.Holder)}</p>
  <p class="me-ids">${esc(idLine(e)||'')}</p>
  ${e['Cert note']?`<p class="me-cert-note">${esc(e['Cert note'])}</p>`:''}
- ${kv(e,['Certs','Notes'])}${e.Notes?`<h3>Notes</h3><p class="note">${linkOrders(e.Notes)}</p>`:''}${(e.Certs||[]).length?`<h3>Cert file(s)</h3>${e.Certs.map(p=>`<span class="path">${esc(p)}</span>`).join('')}`:'<p class="s">No cert file found.</p>'}`,'unit='+encodeURIComponent(e.Unit+'|'+e.Serial))}
+ ${calCertPath(e)?calCertSection(calCertPath(e),e.Certs):''}${kv(e,['Certs','Notes','Cert PDF'])}${e.Notes?`<h3>Notes</h3><p class="note">${linkOrders(e.Notes)}</p>`:''}${calCertPath(e)?'':calCertSection('',e.Certs,'<p class="s">No cert file found.</p>')}`,'unit='+encodeURIComponent(e.Unit+'|'+e.Serial))}
 function unitProblemInfo(e){
  if(!e)return null;
  const unit=String(e.Unit||'').trim();
@@ -355,7 +396,7 @@ function addPanelProblemButton(info){
  d.querySelector('button').onclick=()=>Field.openProblemForm(info);
  p.prepend(d);
 }
-const openRow=(title,r,info)=>{openPanel(title,kv(r));if(info)addPanelProblemButton(info)};
+const openRow=(title,r,info)=>{const cert=r?rowCalCert(r):'';const hasFiles=!!(r&&r.Certs&&r.Certs.length);openPanel(title,(cert||hasFiles)?calCertSection(cert,r.Certs)+kv(r,['Cert PDF','Certs']):kv(r));if(info)addPanelProblemButton(info)};
 /* Estimates for this job: admins only (hidden here, and RLS on public.estimates allows only role admin). */
 async function jobEst(name){const el=document.getElementById('jobest');if(!el||!Auth.isAdmin||!Auth.live||!Auth.est||name==='Unassigned')return;
  let L=[];try{L=await Auth.est.forJob(name)}catch(e){el.innerHTML='';return}
