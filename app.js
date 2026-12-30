@@ -1101,7 +1101,8 @@ const V={
   app.append(quickDue('tech',T));app.append(legend(T.map(r=>r.Technician)));
   app.append(listView('tech',T,{problem:mappedProblemInfo,what:'tech, description, asset, serial',open:r=>openRow(r.Technician+' · '+(descOf(r)||r.Unit||''),r,mappedProblemInfo(r)),
    cols:[{k:'Technician',label:'Tech',html:r=>`<b>${who(r.Technician)}</b>`},{k:'Description',label:'Equipment',html:r=>`<b>${esc(descOf(r)||String(r['Item / note']||'').replace(/\s*\[(JAN|MAY|SEP)\]\s*$/,''))}</b>`},{k:'Asset',s:r=>assetOf(r),v:r=>assetOf(r),html:r=>assetOf(r)?esc(assetOf(r)):'—'},{k:'Serial',s:r=>serialOf(r),v:r=>serialOf(r),html:r=>serialOf(r)?esc(serialOf(r)):'—'},{k:'tag',label:'Tag color',s:r=>r._tg,v:r=>TAGN[r._tg]||'None',html:r=>tagDot({'Cal tag':r._tg})},
-    {k:'Cal due',s:r=>r['Cal due'],v:r=>r['Cal due'],html:r=>r['Cal due']?`<span class="due ${r._d.k}">${fD(r['Cal due'])}</span>`:''},leftCol],
+    {k:'Cal due',s:r=>r['Cal due'],v:r=>r['Cal due'],html:r=>r['Cal due']?`<span class="due ${r._d.k}">${fD(r['Cal due'])}</span>`:''},leftCol,
+    {k:'cert',label:'Cal cert',s:r=>rowCalCert(r)?1:0,v:r=>rowCalCert(r)?'Yes':'No',html:r=>calCertBtn(rowCalCert(r),true)||'<span class="s">none</span>'}],
    filters:[{k:'Technician',label:'Tech'},{k:'Category'},{k:'tag',label:'Tag color',v:r=>TAGN[r._tg]||'None'}],more:[{k:'Cal tag'},{k:'dw',label:'Due window',v:r=>r._d.k==='soon'?'Due in 30 days':dueWin(r._d)}]}));
   const cols=rows=>{const ks=[];rows.forEach(r=>Object.keys(r).forEach(k=>{if(!ks.includes(k)&&!HIDE.test(k))ks.push(k)}));return ks};
   if(D.tech_replies.length){const k=cols(D.tech_replies);app.append(fold('Tech replies ('+D.tech_replies.length+')',listView('replies',D.tech_replies,{what:'replies',open:r=>openRow(r[k[0]],r),cols:k.slice(0,3).map(x=>({k:x}))})))}
