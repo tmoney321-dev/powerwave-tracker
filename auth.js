@@ -219,6 +219,15 @@ const Auth=(()=>{
    const {error}=await sb.from('equipment_problems').update({status:'resolved',resolution_note:resolution_note||null}).eq('id',id);
    throwIf(error);
   },
+  async listScanPhotos(){
+   if(!sb)return [];
+   const {data,error}=await sb.from('serial_scan_photos').select('id,created_at,user_id,tech_name,kind,unit,serial,own_item_id,saved_as,photo_path').order('created_at',{ascending:false}).limit(2000);
+   throwIf(error);return data||[];
+  },
+  async addScanPhoto(row){
+   const {error}=await sb.from('serial_scan_photos').insert(row);
+   throwIf(error);
+  },
   async listOwnItems(){
    if(!sb)return [];
    const {data,error}=await sb.from('user_own_equipment').select('id,created_at,updated_at,user_id,tech_name,name,make_model,serial,cal_due,cert_path').order('created_at',{ascending:false}).limit(500);

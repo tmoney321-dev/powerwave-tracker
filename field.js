@@ -159,6 +159,7 @@ var Field = (() => {
           '<span>Cal due ' + esc(dueTxt) + '</span>' +
         '</div>' +
         '<div class="me-cert">' + certBtn + '</div>' +
+        (window.PWScan ? PWScan.scanPhotoButtons('own_item', '', '', it.id) : '') +
         acts +
         (!isMine && canUse() ? '<div class="me-actions"><button type="button" class="fl-report-btn fl-own-prob" data-i="' + i + '">Report a problem</button></div>' : '') +
         '</div>';
@@ -456,14 +457,14 @@ var Field = (() => {
   }
 
   /* ---------- 4. Add / Edit My Own Item ("No PWS #") ---------- */
-  function openOwnItemForm(existing) {
+  function openOwnItemForm(existing, prefill) {
     const isEdit = !!(existing && existing.id);
     const p = openPanel(isEdit ? 'Edit item' : 'Add my own item',
       '<div class="xf">' +
         '<p class="s">Shows on your list with unit <b>No PWS #</b> so it stays separate from company calibration counts.</p>' +
         '<label class="xf-l">What it is (required)<input type="text" id="fl_oname" maxlength="200" value="' + esc(isEdit ? existing.name : '') + '" placeholder="e.g. Clamp meter, Megger, Torque wrench"></label>' +
         '<label class="xf-l">Make / model <span class="s">(optional)</span><input type="text" id="fl_omodel" maxlength="200" value="' + esc(isEdit ? existing.make_model : '') + '" placeholder="e.g. Fluke 376 FC"></label>' +
-        '<label class="xf-l">Serial number <span class="s">(optional)</span><input type="text" id="fl_oserial" maxlength="120" value="' + esc(isEdit ? existing.serial : '') + '"></label>' +
+        '<label class="xf-l">Serial number <span class="s">(optional)</span><input type="text" id="fl_oserial" maxlength="120" value="' + esc(isEdit ? existing.serial : ((prefill && prefill.serial) || '')) + '"></label>' +
         '<label class="xf-l">Cal due date <span class="s">(optional)</span><input type="date" id="fl_odue" value="' + esc(isEdit && existing.cal_due ? existing.cal_due : '') + '"></label>' +
         '<label class="xf-l">Cal cert PDF <span class="s">(optional, private' + (isEdit && existing.cert_path ? ', upload to replace' : '') + ')</span><input type="file" id="fl_ocert" accept="application/pdf"></label>' +
         '<p class="warn" id="fl_omsg" hidden></p>' +
@@ -491,7 +492,10 @@ var Field = (() => {
         if (isEdit) {
           await Auth.field.updateOwnItem(existing.id, row);
         } else {
-          await Auth.field.addOwnItem(row);
+          const savedOwn = await Auth.field.addOwnItem(row);
+          if (prefill && prefill.scan && savedOwn && savedOwn.id && window.PWScan) {
+            await PWScan.saveScanPhoto(prefill.scan, { kind: 'own_item', unit: 'No PWS #', serial: serial || '', own_item_id: savedOwn.id, saved_as: 'own_item' });
+          }
         }
         closePanel();
         await refresh();

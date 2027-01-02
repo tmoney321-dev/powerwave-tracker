@@ -831,13 +831,13 @@ function openTransferOut(e,holderName){
     }catch(err){btn.disabled=false;msg(xferErr(err))}
   };
 }
-function openAddToList(){
+function openAddToList(prefill){
   const mine=myTechName();
   const cat=xferCatalog().filter(x=>x.holder!==mine);
   const roster=xferRoster().filter(n=>n!==mine);
   let picked=null;
   const p=openPanel('Add equipment to my list',`<div class="xf">
-    <label class="xf-l">Find the unit (unit, serial, or model)<input type="search" id="xfq" placeholder="e.g. PWS00036, 18184, Fluke" autocomplete="off"></label>
+    <label class="xf-l">Find the unit (unit, serial, or model)<input type="search" id="xfq" placeholder="e.g. PWS00036, 18184, Fluke" autocomplete="off" value="${esc(typeof prefill==='string'?prefill:'')}"></label>
     <div class="xf-results" id="xfres"></div>
     <div id="xfpicked" class="xf-picked" hidden></div>
     <div id="xfsrcbox" hidden>
@@ -999,6 +999,7 @@ const V={
     const ab=document.createElement('div');ab.className='me-actions xf-addbar';
     let btns='';
     if(xferCanUse())btns+='<button type="button" class="sec" id="xf_add">+ Add equipment to my list</button>';
+    if(window.PWScan&&PWScan.canScan())btns+='<button type="button" id="scan_open">Take a picture</button>';
     if(window.Field&&Field.canUse()){
       btns+='<button type="button" class="sec" id="fl_add_own">+ Add my own item</button>';
       btns+='<button type="button" class="sec" id="fl_verify">Verify my gear</button>';
@@ -1006,7 +1007,8 @@ const V={
     }
     ab.innerHTML=btns;
     app.append(ab);
-    if(ab.querySelector('#xf_add'))ab.querySelector('#xf_add').onclick=openAddToList;
+    if(ab.querySelector('#xf_add'))ab.querySelector('#xf_add').onclick=()=>openAddToList();
+    if(ab.querySelector('#scan_open'))ab.querySelector('#scan_open').onclick=()=>PWScan.openScan();
     if(ab.querySelector('#fl_add_own'))ab.querySelector('#fl_add_own').onclick=()=>Field.openOwnItemForm();
     if(ab.querySelector('#fl_verify'))ab.querySelector('#fl_verify').onclick=()=>Field.openGearCheck(p.units);
     if(ab.querySelector('#fl_insp'))ab.querySelector('#fl_insp').onclick=()=>Field.openInspection();
@@ -1053,7 +1055,7 @@ const V={
       <div class="me-meta">${assetOf(e)?`<span class="me-asset">${esc(assetOf(e))}</span>`:''}${serialOf(e)?`<span>S/N ${esc(serialOf(e))}</span>`:''}
         <span>Cal ${e['Cal date']?esc(fD(e['Cal date'])):'\u2014'}</span>
         <span>Due ${noCal(e)?'\u2014':(e['Due date']?`<span class="due ${dueCls}">${esc(fD(e['Due date']))}</span>`:'\u2014')}</span>
-        ${s?soonHTML(s):''} ${tag}</div>${cert}${typo}${siteNote}${xnote}${actions}`;
+        ${s?soonHTML(s):''} ${tag}</div>${cert}${typo}${siteNote}${xnote}${actions}${window.PWScan?PWScan.scanPhotoButtons(e._rental?'rental':'owned',e.Unit,e.Serial,null):''}`;
     if(pending||notMine||canXfer||actions) return `<div class="${cls}" data-cert-click="${(pending||notMine)&&!canXfer?'':'1'}" data-i="${i}">${inner}</div>`;
     return `<button type="button" class="${cls}" data-i="${i}">${inner}</button>`;
   }).join('');
@@ -1401,7 +1403,7 @@ document.getElementById('gq').addEventListener('input',e=>{if(techOnly())return;
 document.getElementById('gq').addEventListener('keydown',e=>{if(techOnly())return;if(e.key==='Enter'&&e.target.value.trim()){openSearch();gsearch(e.target.value)}if(e.key==='Escape')closeSearch()});
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);const w=narrow();rz=setTimeout(()=>{if(w!==window._nw){window._nw=w;if(D)render()}},200)});
 
-(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{}),refreshTransfers().catch(()=>{}),window.Field?Field.refresh().catch(()=>{}):Promise.resolve()]);await loadAdminMoney()}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
+(async()=>{D=await Auth.start();if(Auth.live){await Intake.overlay(D);await Promise.all([Auth.colors().then(r=>{if(r.length)setPersonColors(r)}).catch(()=>{}),loadPdfIndex(),refreshConfirmations().catch(()=>{}),refreshTransfers().catch(()=>{}),window.Field?Field.refresh().catch(()=>{}):Promise.resolve(),window.PWScan?PWScan.refreshScans().catch(()=>{}):Promise.resolve()]);await loadAdminMoney()}prep();window._nw=narrow();document.getElementById('who').innerHTML=Auth.live?`<button class="sec sm" onclick="Auth.signOut()">Sign out</button>`:'';if(!(location.hash||'').slice(1)){tab='myeq';location.hash='myeq'}document.body.classList.toggle('tech-only',techOnly());render();fromHash();
  setInterval(()=>{if(tab==='rentals'&&document.getElementById('panel').hidden&&!document.activeElement.matches('input,select')){prep();render()}},6*3600e3)})();
 window.addEventListener('hashchange',()=>{if(!D)return;if(fromHash())return;closePanel();const t=location.hash.slice(1);if(t&&!/=/.test(t)&&t!==tab){tab=t;render()}});
 window.addEventListener('popstate',()=>{if(!D)return;if(!/^#(order|unit|rental|job)=/.test(location.hash)){const p=document.getElementById('panel');if(!p.hidden){p.hidden=true;p.innerHTML='';document.body.classList.remove('noscroll')}}else fromHash()});
