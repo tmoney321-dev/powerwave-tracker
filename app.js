@@ -748,8 +748,8 @@ function xferAwaySection(p){
   app.append(d);
 }
 const xferHolderLabel=h=>h==='Office'?'Office':h==='Intellirent'?'Intellirent':h==='MISSING'?'no one (missing)':(h||'');
-const xferLocationInputs='<label class="xf-l">Coming from (required)<input type="text" id="xf_from" required maxlength="200" autocomplete="off" placeholder="Truck, job site, person or place"></label>'+
-  '<label class="xf-l">Going to (required)<input type="text" id="xf_to" required maxlength="200" autocomplete="off" placeholder="Truck, job site, person or place"></label>';
+const xferLocationInputs='<label class="xf-l">Coming from (required)<input type="text" id="xf_from" required maxlength="200" autocomplete="off" placeholder="Job site, person or place"></label>'+
+  '<label class="xf-l">Going to (required)<input type="text" id="xf_to" required maxlength="200" autocomplete="off" placeholder="Job site, person or place"></label>';
 const xferLocationsHTML=t=>(t.coming_from||t.going_to)?'<div class="me-site-note">Coming from: '+esc(t.coming_from||'')+' &middot; Going to: '+esc(t.going_to||'')+'</div>':'';
 function xferReadLocations(p,msg){
   const f=p.querySelector('#xf_from'), t=p.querySelector('#xf_to');
